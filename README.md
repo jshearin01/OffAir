@@ -630,8 +630,8 @@ searchable record of what you said and decided while working.
 **No Python?** Use the standalone installer instead — `OffAir.exe`
 runs with no Python, pip, or build tools (it exists because
 `pip install` can fail building PyAV from source when no wheel
-matches your Python). Grab `OffAir-Setup-1.0.6.exe` from the
-[v1.0.6 release](https://github.com/jshearin01/OffAir/releases/tag/v1.0.6)
+matches your Python). Grab `OffAir-Setup-1.0.7.exe` from the
+[v1.0.7 release](https://github.com/jshearin01/OffAir/releases/tag/v1.0.7)
 and run it; details in [docs/PACKAGING.md](docs/PACKAGING.md).
 The installer is unsigned, so Windows SmartScreen will ask you to
 click "More info" then "Run anyway" on first install.
