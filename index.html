@@ -82,6 +82,12 @@ h3{font-size:1.1rem;margin:0 0 6px}
 .card h3{margin-top:2px}
 .card p{margin:0;color:var(--text2);font-size:.95rem}
 .card .glyph{font-size:1.35rem;line-height:1;display:block;margin-bottom:10px}
+/* MCP tools */
+.tools{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:0 0 28px}
+.tool{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-card);padding:16px 18px}
+.tool code{font-family:var(--mono);font-size:.92rem;font-weight:600;color:var(--text)}
+.tool p{margin:6px 0 0;color:var(--text2);font-size:.92rem}
+.tool-group{margin:26px 0 12px;font-size:1.05rem}
 /* Gallery */
 .gallery{display:grid;grid-template-columns:repeat(2,1fr);gap:16px}
 figure{margin:0;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-card);overflow:hidden}
@@ -140,6 +146,7 @@ footer a:hover{color:var(--text)}
   .grid{grid-template-columns:1fr 1fr}
   .trust{grid-template-columns:1fr 1fr}
   .steps{grid-template-columns:1fr 1fr}
+  .tools{grid-template-columns:1fr}
   .install-grid{grid-template-columns:1fr}
   .gallery{grid-template-columns:1fr}
   .section{padding:52px 0 8px}
@@ -163,6 +170,7 @@ footer a:hover{color:var(--text)}
       <a href="#features">Features</a>
       <a href="#screenshots">Screenshots</a>
       <a href="#demo">Live demo</a>
+      <a href="#mcp">MCP tools</a>
       <a href="#how">How it works</a>
       <a href="#install">Install</a>
       <a href="#faq">FAQ</a>
@@ -301,6 +309,32 @@ footer a:hover{color:var(--text)}
       </ul>
       <p class="no-results" id="demo-empty" hidden>No turns match. Try a different word — or pick &ldquo;All speakers&rdquo;.</p>
     </div>
+  </section>
+
+  <section class="section" id="mcp" aria-labelledby="mcp-h">
+    <p class="eyebrow">For agents</p>
+    <h2 id="mcp-h">Your archive, available to your AI assistant.</h2>
+    <p class="lede">OffAir runs a local MCP server — no socket, no network calls, ever — so Claude Code, Claude Desktop, or any MCP client can search and read your recordings. Run it with <code>OffAir.exe --mcp</code>, or from the in-app MCP setup view. Full reference: <a href="https://github.com/jshearin01/OffAir/blob/main/docs/MCP.md">docs/MCP.md</a>.</p>
+    <h3 class="tool-group">Read the archive</h3>
+    <div class="tools">
+      <div class="tool"><code>search_meetings</code><p>Search sessions by text, by meaning, or both — with optional source and speaker filters.</p></div>
+      <div class="tool"><code>list_sessions</code><p>Sessions newest first, with date, source, and pinned-only filters.</p></div>
+      <div class="tool"><code>get_session</code><p>One session: status, speakers, app, duration, and its linked Outlook event.</p></div>
+      <div class="tool"><code>get_transcript</code><p>The transcript as text lines or timestamped segments, verbatim or cleaned.</p></div>
+      <div class="tool"><code>list_bookmarks</code><p>A session&rsquo;s bookmarks, earliest first, with whether the audio still exists.</p></div>
+      <div class="tool"><code>list_speakers</code><p>Every learned voice, with sample counts and the sessions they spoke in.</p></div>
+      <div class="tool"><code>get_speaker</code><p>Everything about one speaker: sessions, utterances, and their voice sample pointer.</p></div>
+      <div class="tool"><code>what_did_speaker_say</code><p>Everything one person said across all sessions, optionally narrowed by a word.</p></div>
+      <div class="tool"><code>ask_meetings</code><p>Answers a question from transcript excerpts via a local Ollama model — or returns the excerpts with a plain note when Ollama isn&rsquo;t running. Nothing is ever invented.</p></div>
+    </div>
+    <h3 class="tool-group">Schedule recordings — the one write</h3>
+    <div class="tools">
+      <div class="tool"><code>schedule_recording</code><p>Create a one-off timer that starts recording a chosen app at a set time.</p></div>
+      <div class="tool"><code>list_schedules</code><p>Pending schedules, plus finished ones from the last 7 days.</p></div>
+      <div class="tool"><code>cancel_schedule</code><p>Cancel a pending schedule. The record is kept, marked cancelled.</p></div>
+      <div class="tool"><code>delete_schedule</code><p>Remove a schedule&rsquo;s record entirely, for any status. Deleting a pending one prevents it from firing.</p></div>
+    </div>
+    <p class="lede">Trust note, stated plainly: any connected client can read every transcript in the output folder, so only connect clients you trust. Scheduling is the only write the server can do — it cannot record, rename, delete, or change a setting. And a scheduled recording starts without Teams&rsquo; recording banner, so tell participants you are recording.</p>
   </section>
 
   <section class="section" id="how" aria-labelledby="how-h">
