@@ -41,11 +41,12 @@ SERVER_INSTRUCTIONS = (
     "transcripts (including the cleaned and enterprise-cleaned "
     "variants), list learned speakers and per-speaker detail, "
     "read bookmarks, and ask questions about past meetings. "
-    "Three scheduling tools WRITE, and only to the schedule store "
+    "Four scheduling tools WRITE, and only to the schedule store "
     "file (~/.offair/schedules.json): schedule_recording creates "
     "a one-off timer that starts a recording automatically while "
-    "the app is running, list_schedules reads schedules, and "
-    "cancel_schedule cancels a pending one. Nothing else here "
+    "the app is running, list_schedules reads schedules, "
+    "cancel_schedule cancels a pending one, and delete_schedule "
+    "removes one entirely. Nothing else here "
     "writes: no tool records, transcribes, renames, deletes or "
     "edits a session, transcript or setting. Scheduled auto-start "
     "does NOT trigger Teams' recording banner — participants must "
@@ -55,7 +56,7 @@ SERVER_INSTRUCTIONS = (
 )
 
 # Tool schemas are derived from the function signatures by the SDK.
-# All twelve tools return a JSON string (one JSON object per call)
+# All thirteen tools return a JSON string (one JSON object per call)
 # so every client — including ones without structured-output
 # support — gets the same parseable payload.
 
@@ -257,6 +258,17 @@ def build_server(output_root: str | Path,
         pending. Returns the cancelled schedule.
         """
         return json.dumps(tools.cancel_schedule(schedule_id))
+
+    @server.tool(annotations=write)
+    def delete_schedule(schedule_id: str) -> str:
+        """Delete a schedule outright. WRITE — see server instructions.
+
+        Removes the schedule's record entirely, for any status —
+        unlike cancel_schedule, which only marks a pending
+        schedule cancelled and keeps the record. Errors for an
+        unknown id. Returns the deleted schedule.
+        """
+        return json.dumps(tools.delete_schedule(schedule_id))
 
     return server
 

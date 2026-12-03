@@ -195,7 +195,9 @@ The Record view keeps only what recording needs: the **App** picker, the capture
   Schedules page: pick a time, an app, and an optional meeting
   subject and OffAir starts recording automatically at that
   time — only while the app is running (no background service in
-  v1), stopping only when you press Stop. An agent can set them
+  v1), stopping only when you press Stop. Cancel keeps a
+  schedule's record marked cancelled; Delete removes it
+  entirely. An agent can set them
   too, through the MCP scheduling tools, from your Outlook
   calendar for the day.
   **Scheduled auto-start does NOT trigger Teams' recording banner —
@@ -569,16 +571,16 @@ load on first use. Full detail: [docs/TRANSCRIPT_CLEANUP.md](docs/TRANSCRIPT_CLE
 
 OffAir exposes its meeting archive to MCP clients (Claude Code,
 Claude Desktop, ...) as a **read-only, local, stdio** server — no
-network socket, no network calls, ever. Twelve tools: the nine
+network socket, no network calls, ever. Thirteen tools: the nine
 read-only archive tools
 `search_meetings`, `list_sessions`, `get_transcript`,
 `get_session`, `list_bookmarks`, `list_speakers`, `get_speaker`,
 `what_did_speaker_say` and
 `ask_meetings` (RAG over the archive via local Ollama; when Ollama
 is not running it returns the most relevant transcript excerpts
-and says so instead of inventing an answer). Plus three
+and says so instead of inventing an answer). Plus four
 **scheduling** tools — `schedule_recording`, `list_schedules`,
-`cancel_schedule` — the ONE scoped exception to the read-only
+`cancel_schedule`, `delete_schedule` — the ONE scoped exception to the read-only
 rule (Nov 22 2026): they write only the shared schedule store
 file, never a transcript, session, or setting, so an agent can
 set the day's recordings from your calendar. A scheduled
@@ -810,7 +812,7 @@ app/
                          # in the windowed build; console handler only
                          # when a console exists)
   mcp/                   # MCP server (stdio, local only; read-only except scheduling)
-    tools.py             # the twelve tools (no SDK import; reuses browser/search/speakers/LLM)
+    tools.py             # the thirteen tools (no SDK import; reuses browser/search/speakers/LLM)
     server.py            # official MCP Python SDK wiring + `offair-mcp` entry point
     __main__.py          # `python -m app.mcp`
   audio/

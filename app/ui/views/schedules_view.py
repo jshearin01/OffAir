@@ -75,6 +75,7 @@ def build_schedules_view(win) -> QWidget:
     win.schedule_add_btn.setObjectName("primaryButton")
     buttons_row.addWidget(win.schedule_add_btn)
     buttons_row.addWidget(win.schedule_cancel_btn)
+    buttons_row.addWidget(win.schedule_delete_btn)
     buttons_row.addStretch(1)
     form_layout.addLayout(buttons_row)
     form_layout.addWidget(win.schedule_hint_label)

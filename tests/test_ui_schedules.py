@@ -175,6 +175,143 @@ def test_add_past_time_is_rejected_without_creating(
         win.close()
 
 
+# ------------------------------------------------------------ delete ------
+def _answer_delete(monkeypatch, answer):
+    """Stub the delete confirmation with a fixed Yes/No answer."""
+    import app.ui.main_window as mw
+    monkeypatch.setattr(
+        mw.QMessageBox, "question",
+        lambda *args, **kwargs: answer)
+
+
+def _add_one_schedule(win, qapp):
+    from PyQt6.QtCore import QDateTime
+    win.schedule_datetime.setDateTime(
+        QDateTime.currentDateTime().addSecs(7200))
+    win.schedule_subject_edit.setText("Planning")
+    win._on_schedule_add()
+    win.schedule_list.setCurrentRow(0)
+    qapp.processEvents()
+
+
+def test_delete_removes_schedule_and_shows_empty_state(
+        qapp, tmp_path, monkeypatch):
+    from PyQt6.QtWidgets import QMessageBox
+    from app.storage.schedules import load_schedules
+    win = _make_window(qapp, tmp_path, monkeypatch)
+    try:
+        _add_one_schedule(win, qapp)
+        assert win.schedule_delete_btn.isEnabled() is True
+        _answer_delete(monkeypatch, QMessageBox.StandardButton.Yes)
+        win._on_schedule_delete()
+        assert load_schedules(tmp_path / "schedules.json") == []
+        assert _row_texts(win) == ["No recordings scheduled"]
+        assert win.schedule_delete_btn.isEnabled() is False
+        assert win.schedule_cancel_btn.isEnabled() is False
+    finally:
+        win.close()
+
+
+def test_delete_confirmation_no_keeps_schedule(
+        qapp, tmp_path, monkeypatch):
+    from PyQt6.QtWidgets import QMessageBox
+    from app.storage.schedules import load_schedules
+    win = _make_window(qapp, tmp_path, monkeypatch)
+    try:
+        _add_one_schedule(win, qapp)
+        _answer_delete(monkeypatch, QMessageBox.StandardButton.No)
+        win._on_schedule_delete()
+        schedules = load_schedules(tmp_path / "schedules.json")
+        assert len(schedules) == 1
+        assert schedules[0].status == "pending"
+        assert "Planning" in _row_texts(win)[0]
+    finally:
+        win.close()
+
+
+def test_cancel_keeps_record_delete_removes_it(
+        qapp, tmp_path, monkeypatch):
+    from PyQt6.QtWidgets import QMessageBox
+    from app.storage.schedules import load_schedules
+    win = _make_window(qapp, tmp_path, monkeypatch)
+    try:
+        _add_one_schedule(win, qapp)
+        # Cancel keeps the record, marked cancelled — and Delete
+        # stays enabled for it (any status is deletable).
+        win._on_schedule_cancel()
+        schedules = load_schedules(tmp_path / "schedules.json")
+        assert len(schedules) == 1
+        assert schedules[0].status == "cancelled"
+        assert "cancelled" in _row_texts(win)[0]
+        assert win.schedule_cancel_btn.isEnabled() is False
+        assert win.schedule_delete_btn.isEnabled() is True
+        _answer_delete(monkeypatch, QMessageBox.StandardButton.Yes)
+        win._on_schedule_delete()
+        assert load_schedules(tmp_path / "schedules.json") == []
+        assert _row_texts(win) == ["No recordings scheduled"]
+    finally:
+        win.close()
+
+
+def test_delete_key_shortcut_wired_to_delete_flow(
+        qapp, tmp_path, monkeypatch):
+    # The Library precedent: assert the shortcut exists with the
+    # Delete key and the widget-children context, then emit its
+    # signal to prove the wiring reaches the delete handler —
+    # real key delivery needs window activation, which offscreen
+    # runs cannot provide.
+    from PyQt6.QtCore import Qt
+    from PyQt6.QtGui import QKeySequence
+    from PyQt6.QtWidgets import QMessageBox
+    from app.storage.schedules import load_schedules
+    win = _make_window(qapp, tmp_path, monkeypatch)
+    try:
+        _add_one_schedule(win, qapp)
+        shortcut = win.schedule_delete_shortcut
+        assert shortcut.key().toString() == QKeySequence(
+            Qt.Key.Key_Delete).toString()
+        assert shortcut.context() == (
+            Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        _answer_delete(monkeypatch, QMessageBox.StandardButton.Yes)
+        shortcut.activated.emit()
+        qapp.processEvents()
+        assert load_schedules(tmp_path / "schedules.json") == []
+        assert _row_texts(win) == ["No recordings scheduled"]
+    finally:
+        win.close()
+
+
+def test_deleted_due_schedule_never_fires(
+        qapp, tmp_path, monkeypatch):
+    # The firing proof: a schedule due in seconds is deleted
+    # before its fire time; the 2 s timer ticks past it and no
+    # recording ever starts.
+    from PyQt6.QtWidgets import QMessageBox
+    from app.storage.schedules import create_schedule, load_schedules
+    win = _make_window(qapp, tmp_path, monkeypatch)
+    try:
+        create_schedule(datetime.now(timezone.utc) + timedelta(seconds=3),
+                        "ms-teams.exe", subject="Deleted one",
+                        created_by="mcp",
+                        path=tmp_path / "schedules.json")
+        win._reload_schedules(force=True)
+        win._refresh_schedule_list()
+        win.schedule_list.setCurrentRow(0)
+        qapp.processEvents()
+        _answer_delete(monkeypatch, QMessageBox.StandardButton.Yes)
+        win._on_schedule_delete()
+        assert load_schedules(tmp_path / "schedules.json") == []
+        assert _pump_until(
+            qapp, lambda: win.capture is None, timeout=1.0)
+        time.sleep(5.0)
+        qapp.processEvents()
+        assert win.capture is None, "deleted schedule fired"
+        assert load_schedules(tmp_path / "schedules.json") == []
+        assert win._dialog_calls == []
+    finally:
+        win.close()
+
+
 # ------------------------------------------------------------ live reload ---
 def test_mcp_written_schedule_appears_without_restart(
         qapp, tmp_path, monkeypatch):

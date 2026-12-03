@@ -75,9 +75,9 @@ further down the same scroll area.*
 *MCP setup view, scrolled to the bottom of the page — the "Copy
 Codex config" button, the on-demand status check (all four checks
 green: tools module imports, SDK installed, recordings folder
-found, sessions exposed), and the twelve-tool list in plain
+found, sessions exposed), and the thirteen-tool list in plain
 language, with the scheduling exception stated ("read-only, except
-the three scheduling tools"). The top of the page (above the fold)
+the four scheduling tools"). The top of the page (above the fold)
 holds the run command and the copy-paste configs for Claude Code,
 Claude Desktop, and Codex.*
 

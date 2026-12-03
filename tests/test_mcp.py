@@ -824,8 +824,10 @@ def test_stdio_server_lists_and_calls_all_tools(tmp_path):
                                  "list_bookmarks", "list_speakers",
                                  "get_speaker", "what_did_speaker_say",
                                  "ask_meetings", "schedule_recording",
-                                 "list_schedules", "cancel_schedule"}
-                write_tools = {"schedule_recording", "cancel_schedule"}
+                                 "list_schedules", "cancel_schedule",
+                                 "delete_schedule"}
+                write_tools = {"schedule_recording", "cancel_schedule",
+                               "delete_schedule"}
                 for tool in listed.tools:
                     assert tool.annotations is not None
                     assert tool.annotations.read_only_hint is \
@@ -895,8 +897,8 @@ def test_stdio_server_lists_and_calls_all_tools(tmp_path):
                 # No Ollama in the test env: fallback, never invented.
                 assert out["answer"] is None
                 assert out["source"] == "search-fallback"
-                # Scheduling tools: create, list, cancel — writing
-                # only to the tmp schedules file.
+                # Scheduling tools: create, list, cancel, delete —
+                # writing only to the tmp schedules file.
                 from datetime import datetime, timedelta, timezone
                 fire_at = (datetime.now(timezone.utc)
                            + timedelta(hours=2)).isoformat()
@@ -912,6 +914,11 @@ def test_stdio_server_lists_and_calls_all_tools(tmp_path):
                 out = await call("cancel_schedule",
                                  {"schedule_id": schedule_id})
                 assert out["schedule"]["status"] == "cancelled"
+                out = await call("delete_schedule",
+                                 {"schedule_id": schedule_id})
+                assert out["schedule"]["id"] == schedule_id
+                out = await call("list_schedules", {})
+                assert out["results"] == []
 
     asyncio.run(_run())
 
@@ -1006,6 +1013,30 @@ def test_cancel_schedule_errors(tmp_path):
         tools.cancel_schedule(created["id"])
 
 
+def test_delete_schedule_removes_record_for_any_status(tmp_path):
+    # Delete removes the record entirely — unlike cancel, which
+    # keeps it marked cancelled. Any status is deletable, and a
+    # deleted pending schedule never appears in list_schedules.
+    tools = _sched_tools(tmp_path)
+    pending = tools.schedule_recording(
+        _future_iso(), "ms-teams.exe")["schedule"]
+    cancelled = tools.schedule_recording(
+        _future_iso(2), "zoom.exe")["schedule"]
+    tools.cancel_schedule(cancelled["id"])
+    for schedule in (pending, cancelled):
+        deleted = tools.delete_schedule(schedule["id"])["schedule"]
+        assert deleted["id"] == schedule["id"]
+    assert tools.list_schedules()["results"] == []
+
+
+def test_delete_schedule_errors(tmp_path):
+    tools = _sched_tools(tmp_path)
+    with pytest.raises(ValueError, match="must not be blank"):
+        tools.delete_schedule("  ")
+    with pytest.raises(ValueError, match="No schedule"):
+        tools.delete_schedule("missing")
+
+
 def test_scheduling_tools_touch_only_the_store_file(tmp_path):
     # The scoped write exception: scheduling writes the store file
     # and nothing else under the output root — no session, no
@@ -1016,5 +1047,6 @@ def test_scheduling_tools_touch_only_the_store_file(tmp_path):
         _future_iso(), "ms-teams.exe")["schedule"]
     tools.list_schedules()
     tools.cancel_schedule(created["id"])
+    tools.delete_schedule(created["id"])
     after = {p.name for p in tmp_path.iterdir()}
     assert after - before == {"schedules.json"}

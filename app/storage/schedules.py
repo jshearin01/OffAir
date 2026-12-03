@@ -284,6 +284,19 @@ def _save_merged(path: Path, updated: list[Schedule]) -> None:
     _write_atomic(path, ordered)
 
 
+def _save_without_ids(path: Path, remove_ids: set[str]) -> None:
+    """Save the store with ``remove_ids`` records dropped.
+
+    Merged against a fresh re-read like :func:`_save_merged`: a
+    record the caller never saw (created concurrently by the
+    other side) is preserved. Used only by
+    :func:`delete_schedule`.
+    """
+    current, _ = _read_records(path)
+    kept = [item for item in current if item["id"] not in remove_ids]
+    _write_atomic(path, kept)
+
+
 def _save_all(path: Path, schedules: list[Schedule]) -> None:
     """Replace the whole store (used only by tests/helpers)."""
     _write_atomic(path, [s.to_dict() for s in schedules])
@@ -358,6 +371,30 @@ def cancel_schedule(schedule_id: str, *,
             schedule.status = "cancelled"
             _save_merged(target, [schedule])
             logger.info("Schedule cancelled: %s", schedule_id)
+            return schedule
+    raise ValueError(f"No schedule {schedule_id!r}")
+
+
+def delete_schedule(schedule_id: str, *,
+                    path: str | Path | None = None) -> Schedule:
+    """Delete a schedule: remove its record from the store entirely.
+
+    Any status may be deleted (pending, cancelled, fired,
+    skipped, expired) — unlike :func:`cancel_schedule`, which
+    only marks a pending schedule cancelled and keeps the
+    record. Deleting a pending schedule prevents it from
+    firing: the firing path re-reads the store file on every
+    tick, so a record that is gone is never due. Unknown ids
+    raise ValueError, mirroring :func:`cancel_schedule` — a
+    delete that silently did nothing would leave the caller
+    believing a recording will not start. Returns the deleted
+    schedule.
+    """
+    target = Path(path) if path is not None else default_schedules_path()
+    for schedule in load_schedules(target):
+        if schedule.id == schedule_id:
+            _save_without_ids(target, {schedule_id})
+            logger.info("Schedule deleted: %s", schedule_id)
             return schedule
     raise ValueError(f"No schedule {schedule_id!r}")
 
@@ -494,6 +531,7 @@ __all__ = [
     "cancel_schedule",
     "create_schedule",
     "default_schedules_path",
+    "delete_schedule",
     "due_schedules",
     "expire_past_due",
     "expire_stale_due",

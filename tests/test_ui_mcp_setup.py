@@ -53,6 +53,7 @@ EXPECTED_TOOLS = (
     "schedule_recording",
     "list_schedules",
     "cancel_schedule",
+    "delete_schedule",
 )
 
 
@@ -140,11 +141,11 @@ def test_alternative_commands_hint_names_real_paths():
     assert "OffAir.exe --mcp" in hint
 
 
-def test_tool_list_is_the_twelve_server_tools():
-    """The page's plain-language list names exactly the twelve tools
+def test_tool_list_is_the_thirteen_server_tools():
+    """The page's plain-language list names exactly the thirteen tools
     the server exposes (see app/mcp/server.py) — the nine
-    read-only tools plus the three scheduling tools, the one
-    scoped write exception (Nov 22 2026)."""
+    read-only tools plus the four scheduling tools, the one
+    scoped write exception (Nov 22 2026; delete added Dec 2026)."""
     assert [name for name, _ in TOOL_DESCRIPTIONS] == list(EXPECTED_TOOLS)
     for _name, description in TOOL_DESCRIPTIONS:
         assert description and description.strip() == description

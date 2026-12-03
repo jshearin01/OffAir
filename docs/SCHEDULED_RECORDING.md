@@ -13,16 +13,19 @@ sessions first, then the configured targets even when they are
 not running yet), add an optional meeting subject, and press
 **Schedule**. The list shows pending schedules and finished ones
 from the last week, each with its status. **Cancel selected**
-cancels a pending one.
+cancels a pending one (the record is kept, marked
+`cancelled`); **Delete** removes the selected schedule's
+record entirely, for any status — deleting a pending one
+means it will not fire. Delete asks for confirmation first.
 
-**By an agent, through MCP.** The MCP server has three
+**By an agent, through MCP.** The MCP server has four
 scheduling tools — `schedule_recording`, `list_schedules`,
-`cancel_schedule` (see `docs/MCP.md`). The intended workflow: an
-agent reads your Outlook calendar for the day (read-only — the
-app never writes into Outlook) and sets one schedule per
-meeting, carrying the subject, attendees, and organiser into
-the session metadata. `list_schedules` afterwards confirms
-what was set.
+`cancel_schedule`, `delete_schedule` (see `docs/MCP.md`). The
+intended workflow: an agent reads your Outlook calendar for
+the day (read-only — the app never writes into Outlook) and
+sets one schedule per meeting, carrying the subject,
+attendees, and organiser into the session metadata.
+`list_schedules` afterwards confirms what was set.
 
 ## Consent — read this first
 
@@ -87,12 +90,12 @@ as empty, and malformed entries are skipped individually —
 valid schedules are never silently discarded.
 
 The store module (`app/storage/schedules.py`) is pure Python,
-no Qt: create / list / cancel / expire-past-due / due
+no Qt: create / list / cancel / delete / expire-past-due / due
 detection. The scheduler itself is a 2-second `QTimer` in the
 main window (`_check_schedules` → `_fire_schedule` → the manual
 `on_record` path). Statuses: `pending`, `fired`, `skipped`,
 `expired`, `cancelled`. Terminal records are kept in the file
-indefinitely; the GUI and `list_schedules` show pending ones
+indefinitely (until deleted); the GUI and `list_schedules` show pending ones
 plus terminal ones from the last 7 days.
 
 ## Still to verify (needs a real PC)

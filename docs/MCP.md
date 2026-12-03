@@ -2,7 +2,7 @@
 
 OffAir exposes its meeting archive to MCP clients (Claude Code,
 Claude Desktop, ...) as a **read-only, local, stdio** server —
-with ONE scoped exception: the three scheduling tools (Nov 22
+with ONE scoped exception: the four scheduling tools (Nov 22
 2026, see below), which write only the shared schedule store
 file. There is no HTTP, SSE or streamable-HTTP transport — the
 server listens on no socket — and no network calls, ever: it
@@ -27,7 +27,7 @@ scheduling tools below). A scheduled recording starts
 automatically at its time and does not trigger Teams' recording
 banner — tell participants you are recording. Scheduling is the
 only write the server can do: it cannot record, transcribe,
-rename, delete, or change a setting.
+rename or delete a session, or change a setting.
 
 ## Run it
 
@@ -73,8 +73,8 @@ one place, computed for the install actually running:
   -r requirements.txt"), whether the recordings folder was found,
   and how many sessions would be exposed. A problem says what it
   is; nothing fails silently.
-* The twelve tools in plain language, one line each — the nine
-  read-only archive tools plus the three scheduling tools, with
+* The thirteen tools in plain language, one line each — the nine
+  read-only archive tools plus the four scheduling tools, with
   the scheduling exception and its consent note stated on the
   page.
 
@@ -158,7 +158,7 @@ variants and sources raise a tool error with a plain message.
 ## Scheduling tools — the ONE write exception (Nov 22 2026)
 
 > **⚠️ Exception to the read-only rule, explicitly authorised.**
-> The three tools below are the only write operations in the
+> The four tools below are the only write operations in the
 > server. They read and write ONLY the shared schedule store
 > file (`~/.offair/schedules.json`) — they never touch a
 > transcript, a session folder, `speakers.db`, the search index,
@@ -172,6 +172,7 @@ variants and sources raise a tool error with a plain message.
 | `schedule_recording(fire_at, target_app, subject, attendees, organiser)` | Create a one-off scheduled recording. `fire_at`: ISO 8601 with a UTC offset (e.g. `2026-11-23T14:30:00-05:00`); a naive value is read as local time. Must be in the future. `target_app`: an exe name from the app picker (`ms-teams.exe`, `chrome.exe`, …) or a display name the picker knows (`Teams`, `Chrome`); unknown names are rejected. `subject` / `attendees` / `organiser` are optional calendar details carried into the session metadata. Returns the schedule id. Annotated `read_only_hint: false`. |
 | `list_schedules()` | Pending schedules plus finished ones from the last 7 days, with status (`pending` / `fired` / `skipped` / `expired` / `cancelled`), local fire time, app, subject, and who created them. Annotated `read_only_hint: true` — it only reads the store. |
 | `cancel_schedule(schedule_id)` | Cancel one pending schedule. Fired / skipped / expired / cancelled ones cannot be cancelled (tool error). Annotated `read_only_hint: false`. |
+| `delete_schedule(schedule_id)` | Delete a schedule outright: its record is removed from the store entirely, for any status — unlike cancel, which keeps the record marked cancelled. Deleting a pending schedule prevents it from firing. Unknown ids are a tool error. Annotated `read_only_hint: false`. |
 
 ### Consent
 
@@ -256,7 +257,7 @@ no value is invented for them.
 
 ## How it is built
 
-* `app/mcp/tools.py` — the twelve tools as plain functions over an
+* `app/mcp/tools.py` — the thirteen tools as plain functions over an
   output root. No `mcp` import here, so the logic is testable
   without the SDK and reuses the existing code: `search_sessions` /
   `hybrid_search` (`app/storage/browser.py`), `list_session_summaries`
@@ -267,7 +268,7 @@ no value is invented for them.
   (`app/transcription/cleanup.py`), and `OllamaClient`
   (`app/exports/local_llm.py`).
   Nothing in this module writes a file, a database row or a
-  setting — except the three scheduling tools, which write only
+  setting — except the four scheduling tools, which write only
   the shared schedule store file. The one nuance: a semantic search maintains
   `search_index.db` (the same index maintenance the Recording
   Browser already does on the same code path) — index maintenance
@@ -354,7 +355,7 @@ npx @modelcontextprotocol/inspector
 
 * **Frozen build**: `OffAir.exe --mcp` on Windows is verified in
   every release build — the frozen MCP smoke test lists all
-  twelve tools and exercises the scheduling tools against a
+  thirteen tools and exercises the scheduling tools against a
   temporary schedule store — but a run against a large real
   library on a user's machine has not been done.
 * **`ask_meetings` with Ollama actually running**: verified only

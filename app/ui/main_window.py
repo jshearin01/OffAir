@@ -138,6 +138,7 @@ from app.storage.schedules import (
     cancel_schedule,
     create_schedule,
     default_schedules_path,
+    delete_schedule,
     due_schedules,
     expire_past_due,
     expire_stale_due,
@@ -1274,7 +1275,13 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
             "automatically while OffAir is running; finished ones "
             "stay visible for a week.")
         self.schedule_list.itemSelectionChanged.connect(
-            self._update_schedule_cancel_button)
+            self._update_schedule_action_buttons)
+        self.schedule_delete_shortcut = QShortcut(
+            QKeySequence(Qt.Key.Key_Delete), self.schedule_list)
+        self.schedule_delete_shortcut.setContext(
+            Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        self.schedule_delete_shortcut.activated.connect(
+            self._on_schedule_delete)
         self.schedule_datetime = QDateTimeEdit()
         self.schedule_datetime.setCalendarPopup(True)
         # Short format (no year — the popup shows it): the
@@ -1307,6 +1314,14 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
             "Cancel the selected pending schedule.")
         self.schedule_cancel_btn.setEnabled(False)
         self.schedule_cancel_btn.clicked.connect(self._on_schedule_cancel)
+        self.schedule_delete_btn = QPushButton("Delete")
+        self.schedule_delete_btn.setObjectName("dangerButton")
+        self.schedule_delete_btn.setToolTip(
+            "Delete the selected schedule outright — its record "
+            "is removed entirely, for any status. Unlike Cancel, "
+            "which keeps the record marked cancelled.")
+        self.schedule_delete_btn.setEnabled(False)
+        self.schedule_delete_btn.clicked.connect(self._on_schedule_delete)
         self.schedule_hint_label = QLabel(SCHEDULE_CONSENT_NOTE)
         self.schedule_hint_label.setObjectName("hint")
         self.schedule_hint_label.setWordWrap(True)
@@ -3122,21 +3137,28 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
                     self.schedule_list.setCurrentItem(item)
         finally:
             self.schedule_list.blockSignals(False)
-        self._update_schedule_cancel_button()
+        self._update_schedule_action_buttons()
 
-    def _update_schedule_cancel_button(self) -> None:
-        """Cancel is enabled only for a selected pending schedule."""
+    def _update_schedule_action_buttons(self) -> None:
+        """Cancel is enabled only for a selected pending schedule.
+
+        Delete is enabled for any selected schedule: deleting
+        removes the record entirely, whatever its status. The
+        "No recordings scheduled" placeholder carries no id, so
+        both stay disabled on it.
+        """
         current = self.schedule_list.currentItem()
         schedule_id = (current.data(Qt.ItemDataRole.UserRole)
                        if current is not None else None)
-        enabled = False
+        selected = None
         if isinstance(schedule_id, str):
             for schedule in self._schedules:
-                if (schedule.id == schedule_id
-                        and schedule.status == "pending"):
-                    enabled = True
+                if schedule.id == schedule_id:
+                    selected = schedule
                     break
-        self.schedule_cancel_btn.setEnabled(enabled)
+        self.schedule_cancel_btn.setEnabled(
+            selected is not None and selected.status == "pending")
+        self.schedule_delete_btn.setEnabled(selected is not None)
 
     def _refresh_schedule_app_combo(self) -> None:
         """Rebuild the schedule form's app combo (picker rows).
@@ -3311,6 +3333,51 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         self._reload_schedules(force=True)
         self._refresh_schedule_list()
         self.statusBar().showMessage("Scheduled recording cancelled")
+
+    def _on_schedule_delete(self) -> None:
+        """Delete button / Delete key: remove the selected schedule.
+
+        Cancel keeps the record marked cancelled; Delete removes
+        it entirely, for any status. Confirmation names the app
+        and time, and says a pending schedule will not fire.
+        """
+        current = self.schedule_list.currentItem()
+        if current is None:
+            return
+        schedule_id = current.data(Qt.ItemDataRole.UserRole)
+        if not isinstance(schedule_id, str):
+            return
+        schedule = next(
+            (s for s in self._schedules if s.id == schedule_id), None)
+        if schedule is None:
+            return
+        when = schedule.fire_at.astimezone().strftime("%a %d %b %H:%M")
+        detail = (
+            f"Delete the scheduled recording for "
+            f"{display_name_for_exe(schedule.target_app)} at {when}")
+        if schedule.subject:
+            detail += f" — {schedule.subject}"
+        detail += (" permanently?\n\nIts record will be removed "
+                   "entirely, whatever its status.")
+        if schedule.status == "pending":
+            detail += " It will not fire."
+        detail += " This cannot be undone."
+        answer = QMessageBox.question(
+            self, "Delete scheduled recording?",
+            detail,
+            QMessageBox.StandardButton.Yes
+            | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            delete_schedule(schedule_id, path=self._schedules_path)
+        except ValueError as exc:
+            QMessageBox.warning(self, "Cannot delete", str(exc))
+            return
+        self._reload_schedules(force=True)
+        self._refresh_schedule_list()
+        self.statusBar().showMessage("Scheduled recording deleted")
 
     def _check_schedules(self) -> None:
         """Scheduler tick (every 2 s): reload, expire, fire.

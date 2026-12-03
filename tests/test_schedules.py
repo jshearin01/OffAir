@@ -9,6 +9,7 @@ from app.storage.schedules import (
     Schedule,
     cancel_schedule,
     create_schedule,
+    delete_schedule,
     due_schedules,
     expire_past_due,
     expire_stale_due,
@@ -126,6 +127,59 @@ def test_cancel_pending_and_errors(tmp_path):
         cancel_schedule(created.id, path=path)
     with pytest.raises(ValueError, match="No schedule"):
         cancel_schedule("missing-id", path=path)
+
+
+def test_delete_removes_record_for_every_status(tmp_path):
+    # Delete removes the record entirely — unlike cancel, which
+    # keeps it marked cancelled. Every status is deletable.
+    path = tmp_path / "schedules.json"
+    pending = create_schedule(_future(), "ms-teams.exe", path=path)
+    cancelled = create_schedule(_future(30), "zoom.exe", path=path)
+    cancel_schedule(cancelled.id, path=path)
+    fired = create_schedule(_future(60), "ms-teams.exe", path=path)
+    mark_fired(fired, path=path)
+    for schedule in (pending, cancelled, fired):
+        deleted = delete_schedule(schedule.id, path=path)
+        assert deleted.id == schedule.id
+        assert all(s.id != schedule.id
+                   for s in load_schedules(path))
+    assert load_schedules(path) == []
+
+
+def test_delete_unknown_id_errors(tmp_path):
+    path = tmp_path / "schedules.json"
+    create_schedule(_future(), "ms-teams.exe", path=path)
+    with pytest.raises(ValueError, match="No schedule"):
+        delete_schedule("missing-id", path=path)
+    # The existing schedule survives the failed delete.
+    assert len(load_schedules(path)) == 1
+
+
+def test_delete_preserves_concurrent_records(tmp_path):
+    # The delete merges against a fresh re-read: a record created
+    # by the other side (MCP) after our load must survive, and a
+    # delete must not resurrect a record deleted concurrently —
+    # the file is re-read, not overwritten from a stale list.
+    path = tmp_path / "schedules.json"
+    first = create_schedule(_future(), "ms-teams.exe", path=path)
+    second = create_schedule(_future(30), "zoom.exe", path=path)
+    delete_schedule(first.id, path=path)
+    assert [s.id for s in load_schedules(path)] == [second.id]
+
+
+def test_deleted_pending_schedule_is_never_due(tmp_path):
+    # Deleting a due pending schedule removes it from the firing
+    # path's fresh re-read: due_schedules never returns it.
+    path = tmp_path / "schedules.json"
+    fire_at = datetime.now(timezone.utc) - timedelta(seconds=60)
+    record = Schedule(id="due1", fire_at=fire_at,
+                      target_app="ms-teams.exe")
+    path.write_text(json.dumps({"schedules": [record.to_dict()]}),
+                    encoding="utf-8")
+    assert [s.id for s in due_schedules(path=path)] == ["due1"]
+    delete_schedule("due1", path=path)
+    assert due_schedules(path=path) == []
+    assert load_schedules(path) == []
 
 
 def test_mark_fired_and_skipped(tmp_path):

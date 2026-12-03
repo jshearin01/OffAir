@@ -1,6 +1,6 @@
 """The MCP tools, as plain functions (no SDK import).
 
-Nine read-only tools plus three scheduling tools — see the
+Nine read-only tools plus four scheduling tools — see the
 scheduling exception below. Every tool here is a method of
 :class:`OffAirMCPTools`, which only needs an output root — the
 folder recordings live under (``~/OffAir/recordings`` by default).
@@ -21,16 +21,17 @@ for the optional RAG answer in :meth:`ask_meetings`.
 Read-only guarantee, with ONE scoped exception: the nine archive
 tools write nothing (the semantic-search index exception below
 is index maintenance for a read, not a change to any recording,
-transcript or speaker). The three scheduling tools
+transcript or speaker). The four scheduling tools
 (:meth:`schedule_recording`, :meth:`list_schedules`,
-:meth:`cancel_schedule`) are the deliberate exception John
-ordered Nov 22 2026: they write ONLY the schedule store file
-(``~/.offair/schedules.json``) — never a transcript, session,
-setting, or database row. An agent connected to this server can
-therefore schedule (and cancel) future recordings, and nothing
-else. The exception is flagged in the server instructions, in
-``docs/MCP.md``, and on the MCP setup page — a client must never
-have to guess which tools write.
+:meth:`cancel_schedule`, :meth:`delete_schedule`) are the
+deliberate exception John ordered Nov 22 2026: they write ONLY
+the schedule store file (``~/.offair/schedules.json``) — never
+a transcript, session, setting, or database row. An agent
+connected to this server can therefore schedule (and cancel or
+delete) future recordings, and nothing else. The exception is
+flagged in the server instructions, in ``docs/MCP.md``, and on
+the MCP setup page — a client must never have to guess which
+tools write.
 
 Errors: bad input (unknown mode, bad ``since``, unknown session)
 raises :class:`ValueError`. The MCP server surface turns that
@@ -297,7 +298,7 @@ def _parse_start(value: str | None) -> datetime | None:
 class OffAirMCPTools:
     """The MCP tools, bound to one output root.
 
-    Nine read-only archive tools, plus three scheduling tools —
+    Nine read-only archive tools, plus four scheduling tools —
     the scoped write exception (see the module docstring):
     scheduling writes ONLY the schedule store file. ``index`` /
     ``ollama_client`` are injectable for tests (a fake
@@ -1005,6 +1006,25 @@ class OffAirMCPTools:
         if not schedule_id:
             raise ValueError("schedule_id must not be blank")
         schedule = cancel_schedule(schedule_id,
+                                   path=self._schedules_file())
+        return {"schedule": self._schedule_to_dict(schedule)}
+
+    def delete_schedule(self, schedule_id: str) -> dict:
+        """Delete a schedule outright (WRITE — see module docstring).
+
+        Removes the schedule's record from the store entirely, for
+        any status — unlike :meth:`cancel_schedule`, which only
+        marks a pending schedule cancelled and keeps the record.
+        Deleting a pending schedule prevents it from firing.
+        Raises ValueError for an unknown id. Returns the deleted
+        schedule.
+        """
+        from app.storage.schedules import delete_schedule
+
+        schedule_id = str(schedule_id).strip()
+        if not schedule_id:
+            raise ValueError("schedule_id must not be blank")
+        schedule = delete_schedule(schedule_id,
                                    path=self._schedules_file())
         return {"schedule": self._schedule_to_dict(schedule)}
 

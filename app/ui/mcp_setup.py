@@ -5,7 +5,7 @@ language, what the MCP server is (read-only, except the three
 scheduling tools — Nov 22 2026), shows the exact command
 to run it for THIS install, gives copy-paste config snippets for
 Claude Code, Claude Desktop, and Codex, runs an on-demand status
-check, and lists the twelve tools the server exposes.
+check, and lists the thirteen tools the server exposes.
 
 Why a view, not a Settings section: the Settings dialog is a long
 scrolling form for persisted settings; MCP setup is not a setting —
@@ -53,7 +53,7 @@ INTRO_TEXT = (
     "about past meetings — and schedule future recordings. It runs on "
     "this machine only, talks to the client over a local connection, "
     "not the network, and is read-only EXCEPT for scheduling: the "
-    "three schedule tools create, list and cancel recording "
+    "four schedule tools create, list, cancel and delete recording "
     "schedules, and nothing else. They never record, change or "
     "delete a transcript, session, or setting."
 )
@@ -66,9 +66,9 @@ PRIVACY_TEXT = (
     "banner, so tell participants you are recording."
 )
 
-# The twelve tools, one plain-language line each. The wording here
+# The thirteen tools, one plain-language line each. The wording here
 # is the user-facing version of docs/MCP.md's table — keep them in
-# sync. The three schedule tools are the ONE exception to the
+# sync. The four schedule tools are the ONE exception to the
 # read-only rule (Nov 22 2026): they write only the shared
 # schedule store file, never transcripts, sessions, or settings.
 TOOL_DESCRIPTIONS: tuple[tuple[str, str], ...] = (
@@ -103,6 +103,9 @@ TOOL_DESCRIPTIONS: tuple[tuple[str, str], ...] = (
      "history — with their status."),
     ("cancel_schedule",
      "Cancel one pending scheduled recording."),
+    ("delete_schedule",
+     "Delete one scheduled recording outright — its record is "
+     "removed entirely, for any status."),
 )
 
 # Default install folder for the frozen app (OffAir.iss:
@@ -461,7 +464,7 @@ class McpSetupWidget(QWidget if QT_AVAILABLE else object):  # type: ignore[misc]
 
         layout.addWidget(self._field_label(
             "What a connected client can do (read-only, except the "
-            "three scheduling tools — see docs/MCP.md):"))
+            "four scheduling tools — see docs/MCP.md):"))
         for name, description in TOOL_DESCRIPTIONS:
             tool_label = QLabel(f"• {name} — {description}")
             tool_label.setWordWrap(True)

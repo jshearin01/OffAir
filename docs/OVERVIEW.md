@@ -159,7 +159,7 @@ that moment and highlight the segment being played.
   [Transcript cleanup & names](TRANSCRIPT_CLEANUP.md).
 - The [MCP server](MCP.md) exposes the archive to MCP
   clients such as Claude Code, over local stdio — read-only,
-  except the three scheduling tools, which write only the shared
+  except the four scheduling tools, which write only the shared
   schedule store file.
 - [Privacy](PRIVACY.md) covers what, if anything, ever leaves the
   machine: almost nothing — see that page for the full story.

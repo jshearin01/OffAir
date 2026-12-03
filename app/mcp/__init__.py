@@ -9,7 +9,7 @@ network socket — it reads local session folders, ``speakers.db``
 and ``search_index.db`` only. (``ask_meetings`` may talk to a
 local Ollama server on ``http://localhost:11434`` when one is
 running; when it is not, it falls back to plain search results
-and says so — see :mod:`app.mcp.tools`.) The three scheduling
+and says so — see :mod:`app.mcp.tools`.) The four scheduling
 tools are the ONE scoped exception: they write only the shared
 schedule store file (``~/.offair/schedules.json``) — see
 ``docs/MCP.md`` for the flagged exception and the consent note.
@@ -20,7 +20,7 @@ see ``docs/MCP.md``.
 
 Structure (the ``mcp`` SDK is only needed for the transport):
 
-* :mod:`app.mcp.tools` — the twelve tools as plain functions over
+* :mod:`app.mcp.tools` — the thirteen tools as plain functions over
   an output root. No ``mcp`` import here, so the logic is testable
   without the SDK and reusable by any other caller.
 * :mod:`app.mcp.server` — wires the tools into the official MCP
