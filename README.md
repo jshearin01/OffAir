@@ -58,11 +58,11 @@ account. Audio, transcripts and voice profiles never leave the machine.
   to an Outlook calendar event; Delete removes a session permanently,
   after a confirmation. A speaker filter narrows the Library by who spoke, and
   the footer shows free disk space and what retention would delete.
-- **Keyboard shortcuts, theme toggle, tray.** Ctrl+B bookmark,
-  Ctrl+P pause/resume, Ctrl+K jump to search (in-app only); one
-  header button switches light ↔ dark and remembers it; the tray
-  icon (where a tray exists) shows recording time and offers
-  Show / Stop / Quit.
+- **Keyboard shortcuts, dark mode, tray.** Ctrl+B bookmark,
+  Ctrl+P pause/resume, Ctrl+K jump to search (in-app only); the
+  Dark mode checkbox in Settings switches light ↔ dark and
+  remembers it; the tray icon (where a tray exists) shows
+  recording time and offers Show / Stop / Quit.
 - **Pre-roll (opt-in, off by default).** A short memory-only buffer
   of audio from before you press Record, added to the start of the
   recording when one starts — nothing is written to disk unless a
@@ -83,7 +83,7 @@ account. Audio, transcripts and voice profiles never leave the machine.
 ## Screenshots
 
 ![Main window — light theme (default)](screenshots/main-window.png)
-*Main window, light theme (default) — Record view: app picker, live level meters, Record/Pause/Stop, the Bookmark button on its own row below the transport buttons, the Dictation toggle beside Record, the "Scheduled recordings" card below, and the live transcript beside it.*
+*Main window, light theme (default) — Record view: app picker, live level meters, Record/Pause/Stop, the Bookmark button on its own row below the transport buttons, the Dictation toggle beside Record, and the live transcript beside it.*
 
 ![Main window — dark theme](screenshots/main-window-dark.png)
 *Same window, dark theme.*
@@ -91,8 +91,8 @@ account. Audio, transcripts and voice profiles never leave the machine.
 ![Recording in progress](screenshots/recording-in-progress.png)
 *Mid-recording — red status pill, running timer, live meters, Pause/Stop enabled, the Bookmark button on its own row below the transport buttons, and live chunks marked "provisional".*
 
-More screenshots — every view, the Recording Browser, search, and
-Settings — live in [docs/SCREENSHOTS.md](docs/SCREENSHOTS.md).
+More screenshots — every view (including Schedules), the Search
+window, and Settings — live in [docs/SCREENSHOTS.md](docs/SCREENSHOTS.md).
 
 Rendered offscreen on Linux from the demo sessions, so the device
 dropdowns show "(no microphone found)" — the render machine has no
@@ -192,11 +192,12 @@ The Record view keeps only what recording needs: the **App** picker, the capture
   probe error); a real Teams meeting start/stop is still the open
   gate (see [docs/PER_APP_CAPTURE.md](docs/PER_APP_CAPTURE.md)).
 - **Scheduled recordings (Nov 22 2026).** One-off timers on the
-  Record view: pick a time, an app, and an optional meeting subject
-  and OffAir starts recording automatically at that time — only
-  while the app is running (no background service in v1), stopping
-  only when you press Stop. An agent can set them too, through the
-  MCP scheduling tools, from your Outlook calendar for the day.
+  Schedules page: pick a time, an app, and an optional meeting
+  subject and OffAir starts recording automatically at that
+  time — only while the app is running (no background service in
+  v1), stopping only when you press Stop. An agent can set them
+  too, through the MCP scheduling tools, from your Outlook
+  calendar for the day.
   **Scheduled auto-start does NOT trigger Teams' recording banner —
   tell participants you are recording.** Full detail, including the
   v1 limits: [docs/SCHEDULED_RECORDING.md](docs/SCHEDULED_RECORDING.md).
@@ -221,7 +222,7 @@ transcript (`transcript-live.json`) on disk, so the session stays
 transcribable by hand. Every Session-view
 action works on the session shown in the "Loaded session" line
 at the top of the view — pick another session in the Session
-chooser there, or open one from Recordings (see §6). It writes `transcript.json`,
+chooser there, or open one from Search (see §6). It writes `transcript.json`,
 `transcript.txt` and `transcript.srt` into the session folder. The
 first run downloads the selected model (base, ~142 MB, by default) — after that, transcription
 is fully offline.
@@ -369,10 +370,10 @@ segments, so a near-live transcript has more, shorter segments
 than the post-stop transcript — same words, different
 splits.
 
-### 6. Recording Browser and search
+### 6. Search
 
-Click **Recordings** (the header button — it opens the standalone
-Recording Browser window; the Library view in the left nav is the
+Click **Search** (the header button — it opens the standalone
+Search window; the Library view in the left nav is the
 same list in the main window) for a list of all sessions (newest first).
 Each row shows the session's name and date, then its duration,
 speakers and recording source ("Teams", "Browser",
@@ -515,7 +516,7 @@ badge per recording — its time, the app it was recorded from, the
 recording source, and the linked Outlook event subject when the
 session has one (see "8. Outlook calendar linking" above). Click a
 badge to load that session, the same as opening it from the
-Recording Browser: the Session view then shows it. **Month | Work
+Search window: the Session view then shows it. **Month | Work
 week | Day** switches the view: Month is the 7-column grid, Work
 week is Monday-to-Friday columns for the week containing the anchor
 date, Day is one column for the anchor date with its badges in time
@@ -746,7 +747,7 @@ auto-processing, and once an hour. (Recordings are WAVs, not MP3s.)
 The UI defaults to a **light theme** (warm off-white background,
 white cards, near-black text, one indigo accent); a polished **dark
 theme** is available in Settings and applies app-wide — main window,
-Recording Browser and Settings all follow it.
+Search window and Settings all follow it.
 
 Errors are logged to `offair.log` in the output folder, rotating at
 ~5 MB (one backup file). An uncaught exception logs a full traceback

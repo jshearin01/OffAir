@@ -6,14 +6,19 @@ paths (transcription, diarization, speaker learning, search indexing).
 The README shows the three main shots; the rest live here.
 
 ![Main window — light theme (default), Record view](../screenshots/main-window.png)
-*Record view, light theme (the default) — app picker, capture-mode callout, live level meters, Record/Pause/Stop, the Bookmark button on its own row below the transport buttons, the Dictation toggle beside Record, the "Scheduled recordings" card below, and the live transcript beside it, with the "Transcribing with Whisper base" line naming the model and diarization mode in use. The theme toggle sits in the header.*
+*Record view, light theme (the default) — app picker, capture-mode callout, live level meters, Record/Pause/Stop, the Bookmark button on its own row below the transport buttons, the Dictation toggle beside Record, and the live transcript beside it, with the "Transcribing with Whisper base" line naming the model and diarization mode in use.*
 
 ![Recording in progress](../screenshots/recording-in-progress.png)
 *Mid-recording — red status pill, running timer, live meters,
 Pause/Stop enabled, the Bookmark button on its own row below the
-transport buttons, the "Scheduled recordings" card below the Record
-card, and the first live chunk (25 s) landing in the live transcript
+transport buttons, and the first live chunk (25 s) landing in the live transcript
 as the meeting runs, grey and italic, marked "provisional".*
+
+![Schedules page](../screenshots/schedules-view.png)
+*Schedules page — the schedule list with status per schedule, and the form (date/time, app, subject) with Schedule and Cancel selected. The empty state reads "No recordings scheduled".*
+
+![Settings view — Dark mode](../screenshots/settings-view.png)
+*Settings view — the Dark mode checkbox at the top of the page (Appearance), above the transcription and retention settings.*
 
 ![Session view — sherpa diarization](../screenshots/main-window-light.png)
 *Session view, light theme, scrolled to the Diarization group — sherpa
@@ -80,8 +85,8 @@ Claude Desktop, and Codex.*
 *Help view — section list on the left, the repo docs rendered on the
 right (Getting started shown).*
 
-![Recording Browser](../screenshots/browser-all.png)
-*Recording Browser — all sessions, newest first, each with a human status line. Select one and click "Open in main window" (or double-click it) to load it into the main window.*
+![Search window](../screenshots/browser-all.png)
+*Search window — all sessions, newest first, each with a human status line. Select one and click "Open in main window" (or double-click it) to load it into the main window.*
 
 ![Semantic search](../screenshots/browser-search-december.png)
 *Search: "December" finds the deadline discussion.*

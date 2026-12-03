@@ -287,8 +287,8 @@ def test_nav_order_puts_calendar_between_library_and_session(
     win = _open_window(qapp, tmp_path)
     try:
         assert [win.tabs.tabText(i) for i in range(win.tabs.count())] == [
-            "Record", "Library", "Calendar", "Session", "People",
-            "Settings", "MCP setup", "Help"]
+            "Record", "Schedules", "Library", "Calendar", "Session",
+            "People", "Settings", "MCP setup", "Help"]
         assert hasattr(win, "calendar_widget")
         # The calendar is a child of the Calendar view.
         assert win.calendar_widget in win._views["Calendar"].findChildren(

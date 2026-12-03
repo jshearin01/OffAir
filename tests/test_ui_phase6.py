@@ -307,8 +307,8 @@ def test_main_window_new_layout_has_every_control(qapp, tmp_path):
         assert win.tabs is not None
         assert isinstance(win.tabs, QStackedWidget)
         assert [win.tabs.tabText(i) for i in range(win.tabs.count())] == [
-            "Record", "Library", "Calendar", "Session", "People",
-            "Settings",
+            "Record", "Schedules", "Library", "Calendar", "Session",
+            "People", "Settings",
             # MCP setup and Help are flat nav rows now (Nov 20
             # 2026 — the "More" header is gone), not grouped.
             # Help is last: reference material, not part of the
@@ -528,8 +528,8 @@ def test_nav_lists_views_in_order_and_switches(qapp, tmp_path):
         qapp.processEvents()
         nav = win.nav_list
         assert [nav.item(i).text() for i in range(nav.count())] == [
-            "Record", "Library", "Calendar", "Session", "People",
-            "Settings", "MCP setup", "Help"]
+            "Record", "Schedules", "Library", "Calendar", "Session",
+            "People", "Settings", "MCP setup", "Help"]
         # Flat nav (Nov 20 2026): every row is a view, every row
         # is selectable, and each row maps to exactly one view.
         from PyQt6.QtCore import Qt
@@ -539,14 +539,14 @@ def test_nav_lists_views_in_order_and_switches(qapp, tmp_path):
                 nav.item(i).text()
         # Picking a nav row switches the stack; show_view syncs
         # the nav back.
-        nav.setCurrentRow(4)
+        nav.setCurrentRow(5)
         qapp.processEvents()
-        assert win.tabs.currentIndex() == 4
-        assert win.tabs.tabText(4) == "People"
+        assert win.tabs.currentIndex() == 5
+        assert win.tabs.tabText(5) == "People"
         win.show_view("MCP setup")
         qapp.processEvents()
-        assert win.tabs.currentIndex() == 6
-        assert nav.currentRow() == 6
+        assert win.tabs.currentIndex() == 7
+        assert nav.currentRow() == 7
         with pytest.raises(ValueError, match="Unknown view"):
             win.show_view("Nope")
     finally:
@@ -662,7 +662,10 @@ def test_settings_view_save_round_trips(qapp, tmp_path, monkeypatch):
         qapp.processEvents()
         dlg = win._settings_dialog
         assert dlg.model_combo.currentData() == "base"
-        assert dlg.theme_combo.currentData() == "light"
+        # The dialog no longer edits the theme (the Settings
+        # view's "Dark mode" checkbox owns it) — a save must
+        # preserve the incoming theme.
+        assert dlg.config_from_dialog().theme == "light"
         dlg.model_combo.setCurrentIndex(
             dlg.model_combo.findData("tiny"))
         # A real user pick emits `activated`; a programmatic set

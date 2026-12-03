@@ -68,6 +68,20 @@ def build_settings_view(win) -> QWidget:
     layout = QVBoxLayout(page)
     layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(12)
+    # Appearance (Dec 2026): the theme control lives here now —
+    # the header toggle is gone. One checkbox, applied live the
+    # moment it changes and saved like any other setting (see
+    # MainWindow._on_dark_mode_toggled). It sits outside the
+    # dialog form, so form rebuilds never touch it; the window
+    # syncs it from the live config on every rebuild.
+    appearance_group = QGroupBox("Appearance")
+    appearance_layout = QVBoxLayout(appearance_group)
+    win.dark_mode_check = QCheckBox("Dark mode")
+    win.dark_mode_check.setToolTip(
+        "Switch between the light and dark themes. Applies "
+        "immediately and is saved.")
+    win.dark_mode_check.toggled.connect(win._on_dark_mode_toggled)
+    appearance_layout.addWidget(win.dark_mode_check)
     # Recording devices (live widgets, not form fields — see the
     # module docstring): the combos are MainWindow-owned and
     # populated by refresh_devices(); the form rebuilds below
@@ -183,6 +197,7 @@ def build_settings_view(win) -> QWidget:
     scroll_layout = QVBoxLayout(scroll_content)
     scroll_layout.setContentsMargins(0, 0, 0, 0)
     scroll_layout.setSpacing(12)
+    scroll_layout.addWidget(appearance_group)
     scroll_layout.addWidget(devices_group)
     scroll_layout.addWidget(advanced_group)
     win._settings_form_holder = QWidget()

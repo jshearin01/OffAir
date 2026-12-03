@@ -2,12 +2,11 @@
 
 Left: the Record card — the target-app picker, the capture-mode
 callout, live level meters, transport, and the status/session
-labels — and under it the compact "Scheduled recordings" card
-(Nov 22 2026): the pending-schedule list and the one-off add
-form. Nothing else: microphones, system-audio devices, record
+labels. Nothing else: microphones, system-audio devices, record
 mode, source and the output folder are settings now (Nov 20 2026
 simplification) — devices live in the Settings view's "Recording
 devices" section, mode/source/output folder in the Settings form.
+Scheduled recordings live on their own Schedules page (Dec 2026).
 The one control added since (Nov 21 2026): the Dictation toggle
 beside Record — mic-only, spoken side only — and the Bookmark
 action button in the transport row, which is an action button
@@ -30,47 +29,6 @@ if QT_AVAILABLE:
         QVBoxLayout,
         QWidget,
     )
-
-
-def build_schedules_card(win) -> QWidget:
-    """The "Scheduled recordings" card (Nov 22 2026).
-
-    Compact by design — the 1.0.4 simplification removed the
-    settings clutter from this view, and this card must not
-    bring it back: a short list (pending + last week's history),
-    two form rows, one consent hint. The form shares rows
-    (date/time beside the app combo, subject beside Schedule)
-    and Cancel lives in the title row, because the Record card
-    above plus this card must fit the 1280x800 target together
-    (see the geometry audit — Qt compresses the Record card's
-    own contents when the column is taller than the view).
-    All behaviour lives on the window; this builder only lays
-    the widgets out.
-    """
-    card = QFrame()
-    card.setObjectName("card")
-    card.setFixedWidth(380)
-    layout = QVBoxLayout(card)
-    layout.setContentsMargins(16, 8, 16, 8)
-    layout.setSpacing(3)
-    title_row = QHBoxLayout()
-    title = QLabel("Scheduled recordings")
-    title.setObjectName("sectionTitle")
-    title_row.addWidget(title)
-    title_row.addStretch(1)
-    title_row.addWidget(win.schedule_cancel_btn)
-    layout.addLayout(title_row)
-    layout.addWidget(win.schedule_list)
-    when_row = QHBoxLayout()
-    when_row.addWidget(win.schedule_datetime, 1)
-    when_row.addWidget(win.schedule_app_combo, 1)
-    layout.addLayout(when_row)
-    subject_row = QHBoxLayout()
-    subject_row.addWidget(win.schedule_subject_edit, 1)
-    subject_row.addWidget(win.schedule_add_btn)
-    layout.addLayout(subject_row)
-    layout.addWidget(win.schedule_hint_label)
-    return card
 
 
 def build_record_view(win) -> QWidget:
@@ -137,15 +95,13 @@ def build_record_view(win) -> QWidget:
     record_layout.addLayout(bookmark_row)
     record_layout.addWidget(win.session_label)
     record_layout.addStretch(1)
-    # Left column: the Record card above, the schedules card
-    # below it (Nov 22 2026). The column is a layout, not one
-    # tall card, so the schedules card stays a separate compact
-    # card and the Record card keeps its own height.
+    # Left column: just the Record card now — schedules moved to
+    # their own Schedules page (Dec 2026), so the column no
+    # longer stacks two cards.
     left_column = QVBoxLayout()
     left_column.setContentsMargins(0, 0, 0, 0)
     left_column.setSpacing(8)
     left_column.addWidget(record_card)
-    left_column.addWidget(build_schedules_card(win))
     left_column.addStretch(1)
     layout.addLayout(left_column)
 

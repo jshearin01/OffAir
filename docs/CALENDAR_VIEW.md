@@ -44,7 +44,7 @@ Badge content is identical in all three modes.
 ## Using it
 
 - **Click a recording** to load that session — the same as opening
-  it from the Recording Browser: the Session view then shows that
+  it from the Search window: the Session view then shows that
   session.
 - **Previous / next** step one period at a time in the current
   mode — one month, one week, or one day; **Today** jumps back to

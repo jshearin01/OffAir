@@ -83,7 +83,7 @@ if QT_AVAILABLE:
         def __init__(self, config: AppConfig | None = None,
                      parent=None) -> None:
             super().__init__(parent)
-            self.setWindowTitle("OffAir — Recording Browser")
+            self.setWindowTitle("OffAir — Search recordings")
             self.setMinimumSize(900, 560)
             self.resize(1100, 700)
             self.config = config or AppConfig()
@@ -98,7 +98,7 @@ if QT_AVAILABLE:
             layout = QVBoxLayout(self)
             layout.setContentsMargins(16, 16, 16, 16)
             layout.setSpacing(12)
-            title = QLabel("Recordings")
+            title = QLabel("Search recordings")
             title.setObjectName("pageTitle")
             layout.addWidget(title)
             hint = QLabel(
@@ -531,7 +531,7 @@ if QT_AVAILABLE:
             elif not callable(getattr(self.parent(), "load_session",
                                       None)):
                 self.open_btn.setToolTip(
-                    "Open the Recordings browser from the main window "
+                    "Open Search from the main window "
                     "to load a session into it.")
             else:
                 self.open_btn.setToolTip(

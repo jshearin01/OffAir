@@ -33,7 +33,7 @@ this page again any time in Help → Getting started.
    "Speaker B", … until you name them on the People view; a name
    then applies to every past session. See
    [Speakers & renaming](SPEAKERS.md).
-5. **Find it later.** The Recording Browser searches every
+5. **Find it later.** The Search window searches every
    transcript by exact text, by meaning, or both. See
    [Search](SEMANTIC_SEARCH.md).
 
@@ -145,8 +145,8 @@ that moment and highlight the segment being played.
   live status line names the Whisper model and the diarization
   mode in use. No confidence number is ever shown — the engine
   reports none.
-- The **theme toggle** in the header switches light ↔ dark and
-  remembers the choice. The tray icon (when the system has a
+- The **Dark mode** checkbox in Settings switches light ↔ dark
+  and remembers the choice. The tray icon (when the system has a
   tray) shows recording time in its tooltip, and its menu offers
   Show, Stop recording (the same stop as the window's Stop
   button), and Quit. Without a tray, everything still works from

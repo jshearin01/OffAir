@@ -2,8 +2,11 @@
 
 A dialog for the settings persisted by :mod:`app.config`
 (output folder, Whisper model, diarization mode, speaker
-embedding backend, near-live, theme, local LLM, sherpa
+embedding backend, near-live, local LLM, sherpa
 diarization settings, search mode, default recording source).
+The theme is NOT edited here — the Settings view's Appearance
+section owns the "Dark mode" checkbox, and this dialog
+preserves the incoming theme on save.
 The Hugging Face token is NEVER entered or stored here: the
 panel shows only a checkbox stating whether a token is
 configured (via the ``HF_TOKEN`` environment variable or the
@@ -13,7 +16,7 @@ The form lives in a scroll area so the dialog fits a 1280x800
 window even with the sherpa section added (Phase 6). Since the
 Nov 20 2026 redesign the form is grouped into labelled sections
 (Recording, Transcription, Speakers & diarization, Automation,
-Storage & search, Local AI, Names, Appearance) with one
+Storage & search, Local AI, Names) with one
 consistent field pattern — label above the control, a one-line
 hint below only where the label does not explain itself — so
 nothing clips or overlaps at 1280x800 in either theme.
@@ -456,7 +459,7 @@ class SettingsDialog(QDialog if QT_AVAILABLE else object):  # type: ignore[misc]
             "Audio older than this is deleted automatically; "
             "transcripts are always kept."))
 
-        storage.addWidget(_field_label("Recording Browser search mode:"))
+        storage.addWidget(_field_label("Search mode:"))
         self.search_combo = QComboBox()
         self.search_combo.addItem(
             "Text — exact words (fast, always works offline)", "text")
@@ -529,18 +532,6 @@ class SettingsDialog(QDialog if QT_AVAILABLE else object):  # type: ignore[misc]
             "applied to the cleaned transcript (whole words only — "
             "“Marcus” is never rewritten inside another word). The "
             "verbatim transcript is never changed."))
-
-        # --- Appearance ---
-        appearance_group, appearance = _section("Appearance")
-        layout.addWidget(appearance_group)
-        appearance.addWidget(_field_label("Theme:"))
-        self.theme_combo = QComboBox()
-        self.theme_combo.addItem("Light — clean and airy (default)",
-                                 "light")
-        self.theme_combo.addItem("Dark — easy on the eyes", "dark")
-        self.theme_combo.setCurrentIndex(
-            self.theme_combo.findData(cfg.theme))
-        appearance.addWidget(self.theme_combo)
 
         layout.addStretch(1)
 
@@ -659,7 +650,12 @@ class SettingsDialog(QDialog if QT_AVAILABLE else object):  # type: ignore[misc]
             hf_token_configured=self.hf_configured_check.isChecked(),
             near_live_enabled=self.nearlive_check.isChecked(),
             nearlive_chunk_seconds=float(self.chunk_spin.value()),
-            theme=self.theme_combo.currentData() or "light",
+            # Theme is edited in the Settings view's Appearance
+            # section (the "Dark mode" checkbox), not by this
+            # dialog — preserve the incoming value (a plain dialog
+            # save must never reset it to the default). Same
+            # pattern as the tinyfix fields below.
+            theme=self._config.theme,
             search_mode=self.search_combo.currentData() or "hybrid",
             semantic_model_dir=self._config.semantic_model_dir,
             ollama_enabled=self.llm_check.isChecked(),

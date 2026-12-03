@@ -178,13 +178,22 @@ QLabel#autoBadge {{ background-color: {red}; color: #ffffff;
     border-radius: {pill_radius}px; padding: 2px 8px; font-size: 11px;
     font-weight: 700; }}
 
-/* Buttons — quiet by default; one accent, used sparingly. */
+/* Buttons — quiet by default; one accent, used sparingly.
+   Uniform sizing: the same padding everywhere, so buttons in
+   every view sit at the same height. Checked (toggle-style)
+   buttons — e.g. Dictation — read as on via the soft accent
+   fill, and every button shows a visible accent focus ring. */
 QPushButton {{ background-color: {surface}; color: {text};
     border: 1px solid {border_strong}; border-radius: {control_radius}px;
     padding: 9px 16px; font-weight: 500; }}
-QPushButton:hover {{ background-color: {surface2}; }}
+QPushButton:hover {{ background-color: {surface2};
+    border-color: {text3}; }}
 QPushButton:pressed {{ background-color: {surface2}; }}
-QPushButton:disabled {{ color: {text3}; background-color: {surface};
+QPushButton:focus {{ border: 2px solid {accent}; }}
+QPushButton:checked {{ background-color: {accent_soft};
+    border: 1px solid {accent}; color: {accent_soft_text};
+    font-weight: 600; }}
+QPushButton:disabled {{ color: {text3}; background-color: {surface2};
     border-color: {border}; }}
 /* Slim control rows (calendar): small padding so one row of
    nav + switcher + filter stays compact. */
@@ -192,17 +201,21 @@ QWidget#slimControls QPushButton, QWidget#slimControls QComboBox {{
     padding: 4px 10px; }}
 QPushButton#primaryButton {{ background-color: {primary_bg};
     color: #ffffff; border: none; font-weight: 600; }}
-QPushButton#primaryButton:hover {{ background-color: {primary_hover}; }}
+QPushButton#primaryButton:hover {{ background-color: {primary_hover};
+    border: none; }}
 QPushButton#primaryButton:pressed {{
     background-color: {accent_pressed}; }}
+QPushButton#primaryButton:focus {{ border: 2px solid {accent}; }}
 QPushButton#primaryButton:disabled {{ background-color: {surface2};
     color: {text3}; }}
 QPushButton#recordButton {{ background-color: {red}; color: #ffffff;
     border: none; font-weight: 600; font-size: 15px;
     padding: 12px 14px; border-radius: {control_radius}px; }}
-QPushButton#recordButton:hover {{ background-color: {red_hover}; }}
+QPushButton#recordButton:hover {{ background-color: {red_hover};
+    border: none; }}
 QPushButton#recordButton:pressed {{
     background-color: {red_pressed}; }}
+QPushButton#recordButton:focus {{ border: 2px solid {red}; }}
 QPushButton#recordButton:disabled {{ background-color: {surface2};
     color: {text3}; }}
 QPushButton#dangerButton {{ background-color: {red_soft};
@@ -211,31 +224,109 @@ QPushButton#dangerButton {{ background-color: {red_soft};
 QPushButton#dangerButton:hover {{ background-color: {red_soft_hover}; }}
 QPushButton#dangerButton:pressed {{
     background-color: {red_soft_hover}; }}
+QPushButton#dangerButton:focus {{ border: 2px solid {red}; }}
 
-/* Inputs — white/surface fields, accent border on focus. */
-QLineEdit, QComboBox, QListWidget, QTextEdit, QSpinBox, QDoubleSpinBox {{
+/* Inputs — surface fields, uniform padding, a visible accent
+   focus ring (2 px border) and a subtle hover border. The same
+   rule covers line edits, combos, text edits, spin boxes and
+   date/time edits, so every form in every view reads as one
+   system. Disabled fields fade instead of going blank. */
+QLineEdit, QComboBox, QListWidget, QTextEdit, QPlainTextEdit,
+QSpinBox, QDoubleSpinBox, QDateEdit, QTimeEdit, QDateTimeEdit {{
     background-color: {surface}; color: {text};
     border: 1px solid {border_strong}; border-radius: {control_radius}px;
-    padding: 8px 10px;
+    padding: 9px 12px;
     selection-background-color: {accent};
     selection-color: #ffffff; }}
-QLineEdit:focus, QComboBox:focus, QTextEdit:focus, QSpinBox:focus,
-QDoubleSpinBox:focus {{ border: 1px solid {accent}; }}
+QLineEdit:hover, QComboBox:hover, QTextEdit:hover,
+QPlainTextEdit:hover, QSpinBox:hover, QDoubleSpinBox:hover,
+QDateEdit:hover, QTimeEdit:hover, QDateTimeEdit:hover {{
+    border-color: {text3}; }}
+QLineEdit:focus, QComboBox:focus, QTextEdit:focus,
+QPlainTextEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus,
+QDateEdit:focus, QTimeEdit:focus, QDateTimeEdit:focus {{
+    border: 2px solid {accent}; }}
 QLineEdit:disabled, QComboBox:disabled, QTextEdit:disabled,
-QSpinBox:disabled, QDoubleSpinBox:disabled {{ color: {text3}; }}
-QComboBox::drop-down {{ border: none; width: 22px; }}
+QPlainTextEdit:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled,
+QDateEdit:disabled, QTimeEdit:disabled, QDateTimeEdit:disabled {{
+    color: {text3}; background-color: {surface2}; }}
+QComboBox::drop-down {{ border: none; border-left: 1px solid {border};
+    width: 28px; }}
+QComboBox::drop-down:hover {{ background-color: {surface2}; }}
 QComboBox QAbstractItemView {{ background-color: {surface};
     color: {text}; border: 1px solid {border};
+    border-radius: {control_radius}px; padding: 4px;
     selection-background-color: {accent};
-    selection-color: #ffffff; }}
+    selection-color: #ffffff; outline: none; }}
+QComboBox QAbstractItemView::item {{ padding: 7px 10px;
+    border-radius: {control_radius}px; min-height: 22px; }}
+QComboBox QAbstractItemView::item:selected {{ background-color: {accent};
+    color: #ffffff; }}
+QComboBox QAbstractItemView::item:hover {{ background-color: {surface2}; }}
+QComboBox QAbstractItemView::item:selected:hover {{
+    background-color: {accent}; }}
+/* Spin-box steppers — quiet buttons, native arrows, hover fill. */
+QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {{
+    width: 24px; border: none; background-color: transparent;
+    border-radius: {control_radius}px; }}
+QAbstractSpinBox::up-button:hover, QAbstractSpinBox::down-button:hover {{
+    background-color: {surface2}; }}
+QAbstractSpinBox::up-button:disabled,
+QAbstractSpinBox::down-button:disabled {{
+    background-color: transparent; }}
 
-/* Lists — roomy rows, accent selection, soft hover. */
+/* Checkboxes and radios — custom indicators in the same
+   language as the rest of the system: an 18 px rounded box /
+   circle, accent fill when checked (radio: accent dot on a
+   surface disc). No images: the fill is the check. */
+QCheckBox {{ color: {text}; spacing: 9px; }}
+QCheckBox::indicator {{ width: 18px; height: 18px;
+    border: 1.5px solid {border_strong}; border-radius: {control_radius}px;
+    background-color: {surface}; }}
+QCheckBox::indicator:hover {{ border-color: {accent}; }}
+QCheckBox::indicator:checked {{ background-color: {accent};
+    border-color: {accent}; }}
+QCheckBox::indicator:disabled {{ border-color: {border};
+    background-color: {surface2}; }}
+QCheckBox::indicator:checked:disabled {{ background-color: {text3};
+    border-color: {text3}; }}
+QCheckBox:disabled {{ color: {text3}; }}
+QRadioButton {{ color: {text}; spacing: 9px; }}
+QRadioButton::indicator {{ width: 18px; height: 18px;
+    border: 1.5px solid {border_strong}; border-radius: {control_radius}px;
+    background-color: {surface}; }}
+QRadioButton::indicator:hover {{ border-color: {accent}; }}
+QRadioButton::indicator:checked {{ border: 1.5px solid {accent};
+    background-color: qradialgradient(cx: 0.5, cy: 0.5, radius: 0.5,
+        fx: 0.5, fy: 0.5, stop: 0 {accent}, stop: 0.42 {accent},
+        stop: 0.43 {surface}, stop: 1 {surface}); }}
+QRadioButton::indicator:disabled {{ border-color: {border};
+    background-color: {surface2}; }}
+QRadioButton:disabled {{ color: {text3}; }}
+
+/* Lists — roomy rows, accent selection, soft hover, visible focus. */
+QListWidget {{ outline: none; }}
+QListWidget:focus {{ border: 2px solid {accent}; }}
 QListWidget::item {{ padding: 8px 12px; border-radius: {control_radius}px; }}
 QListWidget::item:selected {{ background-color: {accent};
     color: #ffffff; }}
 QListWidget::item:hover {{ background-color: {surface2}; }}
 QListWidget::item:selected:hover {{ background-color: {accent}; }}
+QListWidget::item:disabled {{ color: {text3}; }}
 QTextEdit {{ line-height: 1.4; }}
+
+/* Menus — the same surface, border and radius as every other
+   floating panel; selected items in the soft accent fill. */
+QMenu {{ background-color: {surface}; color: {text};
+    border: 1px solid {border}; border-radius: {control_radius}px;
+    padding: 6px; }}
+QMenu::item {{ padding: 7px 28px 7px 12px; border-radius: {control_radius}px;
+    background-color: transparent; }}
+QMenu::item:selected {{ background-color: {accent_soft};
+    color: {text}; }}
+QMenu::item:disabled {{ color: {text3}; }}
+QMenu::separator {{ height: 1px; background-color: {border};
+    margin: 6px 8px; }}
 
 /* Progress — slim accent bar, no percentage text. 3 px radius is
    half the 6 px height: fully rounded by construction (see the
@@ -248,7 +339,6 @@ QProgressBar::chunk {{ background-color: {accent}; border-radius: 3px; }}
 QStatusBar {{ background-color: {bg}; color: {text2}; font-size: 12px;
     border-top: 1px solid {border}; }}
 QStatusBar::item {{ border: none; }}
-QCheckBox {{ color: {text}; spacing: 8px; }}
 
 /* Cards and structure — rounded, 1px borders, no heavy shadows. */
 QFrame#card {{ background-color: {surface}; border: 1px solid {border};
@@ -377,7 +467,7 @@ def apply_theme_to_app(app, theme: str) -> str:
     """Apply ``theme`` at the QApplication level (Phase 6 fix).
 
     A stylesheet set on the QApplication cascades to EVERY window
-    the app opens — the main window, the Recording Browser and the
+    the app opens — the main window, the Search window and the
     Settings dialog — which fixes the Phase 5 bug where the dark
     theme was applied to the main window only and the other
     windows rendered in the default light style. ``main.py`` calls

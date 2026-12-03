@@ -181,17 +181,17 @@ def _make_window(qapp, tmp_path, **config_kwargs):
     return win
 
 
-def test_nav_stays_flat_eight_entries(qapp, tmp_path):
+def test_nav_stays_flat_nine_entries(qapp, tmp_path):
     from PyQt6.QtWidgets import QListWidget
 
     win = _make_window(qapp, tmp_path)
     try:
         nav = win.findChild(QListWidget, "navList")
         assert [win.tabs.tabText(i) for i in range(win.tabs.count())] == [
-            "Record", "Library", "Calendar", "Session", "People",
-            "Settings", "MCP setup", "Help"]
+            "Record", "Schedules", "Library", "Calendar", "Session",
+            "People", "Settings", "MCP setup", "Help"]
         assert nav is not None
-        assert nav.count() == 8
+        assert nav.count() == 9
         assert not any("More" in nav.item(i).text()
                        for i in range(nav.count()))
     finally:
@@ -495,12 +495,18 @@ def test_theme_toggle_persists(qapp, tmp_path, monkeypatch):
     monkeypatch.setattr(config_mod, "save_settings", fake_save)
     win = _make_window(qapp, tmp_path, theme="light")
     try:
-        assert win.theme_toggle_btn.text() == "Dark theme"
-        win._on_theme_toggle()
+        # The toggle lives in Settings now, not the header.
+        assert not hasattr(win, "theme_toggle_btn")
+        assert win.dark_mode_check.isChecked() is False
+        win.dark_mode_check.setChecked(True)
         qapp.processEvents()
         assert win.config.theme == "dark"
         assert saved and saved[-1].theme == "dark"
-        assert win.theme_toggle_btn.text() == "Light theme"
+        assert win.dark_mode_check.isChecked() is True
+        win.dark_mode_check.setChecked(False)
+        qapp.processEvents()
+        assert win.config.theme == "light"
+        assert saved[-1].theme == "light"
     finally:
         win.close()
 
@@ -660,3 +666,48 @@ def test_transport_buttons_are_not_compressed(qapp, tmp_path):
                 f"< sizeHint {btn.sizeHint().width()}")
     finally:
         win.close()
+
+
+def test_search_button_label_and_dialog_title(qapp, tmp_path):
+    """The header button reads "Search" (not "Recordings") and the
+    dialog it opens is titled "Search recordings" throughout."""
+    from PyQt6.QtWidgets import QLabel
+
+    from app.ui.browser import create_browser
+    win = _make_window(qapp, tmp_path)
+    try:
+        assert win.browser_btn.text() == "Search"
+        assert "Recordings" not in win.browser_btn.text()
+        assert not hasattr(win, "theme_toggle_btn")
+        browser = create_browser(win.config, parent=win)
+        try:
+            assert browser.windowTitle() == "OffAir — Search recordings"
+            headings = [w.text() for w in browser.findChildren(QLabel)
+                        if w.objectName() == "pageTitle"]
+            assert headings == ["Search recordings"]
+        finally:
+            browser.close()
+    finally:
+        win.close()
+
+
+def test_stylesheets_load_both_themes_with_modern_controls():
+    """Both theme stylesheets build and carry the modern control
+    rules (focus rings, combo popup items, checkbox indicators,
+    menus, spin steppers) with no leftover template tokens."""
+    from app.ui.theme import stylesheet_for
+
+    for theme in ("light", "dark"):
+        qss = stylesheet_for(theme)
+        assert qss.strip()
+        for selector in (
+                "QPushButton:focus",
+                "QComboBox QAbstractItemView::item",
+                "QCheckBox::indicator:checked",
+                "QRadioButton::indicator:checked",
+                "QMenu::item:selected",
+                "QAbstractSpinBox::up-button",
+                "QPushButton:checked",
+                "QListWidget:focus"):
+            assert selector in qss, (theme, selector)
+        assert "{accent}" not in qss and "{bg}" not in qss

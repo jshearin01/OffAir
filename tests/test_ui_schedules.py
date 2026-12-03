@@ -1,7 +1,7 @@
 """Qt tests for scheduled recordings (Nov 22 2026).
 
-Covers the GUI card (render / add / cancel), the live reload of
-MCP-written schedules, expire-on-startup, the real 2 s timer
+Covers the Schedules page (render / add / cancel), the live reload
+of MCP-written schedules, expire-on-startup, the real 2 s timer
 firing a due schedule through the Record path, the
 already-recording skip, and the invariant that a scheduled
 recording is never auto-stopped (the watcher must not end it —
@@ -100,6 +100,7 @@ def test_schedule_card_renders_empty_state(qapp, tmp_path, monkeypatch):
     win = _make_window(qapp, tmp_path, monkeypatch)
     try:
         win.show()
+        win.show_view("Schedules")
         qapp.processEvents()
         assert _row_texts(win) == ["No recordings scheduled"]
         assert win.schedule_cancel_btn.isEnabled() is False
@@ -332,6 +333,47 @@ def test_scheduled_start_forces_auto_capture_mode(
         assert win.capture.init_kwargs["capture_system_mode"] == "auto"
     finally:
         win.capture = None
+        win.close()
+
+
+# ------------------------------------------------------------ page --------
+def test_schedules_page_in_nav_and_record_view_clean(
+        qapp, tmp_path, monkeypatch):
+    from app.ui.views import VIEW_NAMES
+    win = _make_window(qapp, tmp_path, monkeypatch)
+    try:
+        assert VIEW_NAMES[1] == "Schedules"
+        page = win._views["Schedules"]
+        record = win._views["Record"]
+        for widget in (win.schedule_list, win.schedule_datetime,
+                       win.schedule_app_combo, win.schedule_subject_edit,
+                       win.schedule_add_btn, win.schedule_cancel_btn,
+                       win.schedule_hint_label):
+            assert page.isAncestorOf(widget), widget
+            assert not record.isAncestorOf(widget), widget
+        # The page shows the empty state and the form.
+        win.show()
+        win.show_view("Schedules")
+        qapp.processEvents()
+        assert _row_texts(win) == ["No recordings scheduled"]
+        assert win.schedule_add_btn.isVisible()
+        assert win.schedule_datetime.isVisible()
+    finally:
+        win.close()
+
+
+def test_schedules_page_refreshes_on_show(qapp, tmp_path, monkeypatch):
+    from app.storage.schedules import create_schedule
+    win = _make_window(qapp, tmp_path, monkeypatch)
+    try:
+        create_schedule(datetime.now(timezone.utc) + timedelta(hours=4),
+                        "ms-teams.exe", subject="Page refresh",
+                        created_by="mcp",
+                        path=tmp_path / "schedules.json")
+        win.show_view("Schedules")
+        qapp.processEvents()
+        assert any("Page refresh" in t for t in _row_texts(win))
+    finally:
         win.close()
 
 

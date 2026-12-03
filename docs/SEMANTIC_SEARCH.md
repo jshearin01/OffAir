@@ -47,7 +47,7 @@ query                →  same embedding → cosine similarity → ranked hits
   substring-only sessions contribute their first matching chunk.
 - **Offline behaviour:** if the model cannot be downloaded or
   loaded, `ModelNotAvailableError` is raised with a guided
-  message. The Recording Browser catches it, shows the message,
+  message. The Search window catches it, shows the message,
   and falls back to text search. Text search never needs the
   model at all.
 

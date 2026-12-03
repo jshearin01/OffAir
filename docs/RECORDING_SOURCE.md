@@ -200,7 +200,7 @@ for the title.
 
 ## Filtering
 
-* **Recording Browser** — the Source dropdown next to the
+* **Search window** — the Source dropdown next to the
   search box offers "All sources" plus one entry per source
   actually present in the library (`list_sources()`, in enum
   order). It narrows the list in every search mode (text,

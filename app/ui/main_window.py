@@ -1263,13 +1263,12 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
             "Mark this moment in the recording (Ctrl+B).")
         self.bookmark_btn.setEnabled(False)
         # Scheduled recordings (Nov 22 2026): the add-form + list
-        # widgets. Layout lives in build_record_view (the card
-        # under the Record card); behaviour lives here. The app
+        # widgets. Layout lives in build_schedules_view (the
+        # Schedules page); behaviour lives here. The app
         # combo is an _AppPickerCombo like the main picker — its
         # list refreshes when opened, so an app started a minute
         # ago can be scheduled.
         self.schedule_list = QListWidget()
-        self.schedule_list.setMaximumHeight(48)
         self.schedule_list.setToolTip(
             "One-off scheduled recordings. Pending schedules fire "
             "automatically while OffAir is running; finished ones "
@@ -1577,15 +1576,10 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         self._summarize_thread: QThread | None = None
         self._summarize_worker: _SummarizeWorker | None = None
         self.settings_btn = QPushButton("Settings")
-        self.browser_btn = QPushButton("Recordings")
-        # Theme toggle (Nov 21 2026): one button in the header,
-        # toggling light/dark through the existing theme machinery
-        # and persisting the choice. Its text names the theme it
-        # will switch TO.
-        self.theme_toggle_btn = QPushButton("")
-        self.theme_toggle_btn.setToolTip(
-            "Switch between the light and dark themes.")
-        self._refresh_theme_toggle_text()
+        self.browser_btn = QPushButton("Search")
+        self.browser_btn.setToolTip(
+            "Search recordings — sessions, transcripts and speakers, "
+            "by exact words or by meaning.")
         # Session chooser + loaded-session line (Nov 10 2026): every
         # Process action works on the session picked here (default:
         # the newest), never on an implicit most-recent session. The
@@ -1794,7 +1788,6 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         header_layout.addStretch(1)
         header_layout.addWidget(self.status_label)
         header_layout.addWidget(self.elapsed_label)
-        header_layout.addWidget(self.theme_toggle_btn)
         header_layout.addWidget(self.settings_btn)
         header_layout.addWidget(self.browser_btn)
         layout.addWidget(header)
@@ -1809,6 +1802,7 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
             build_mcp_view,
             build_people_view,
             build_record_view,
+            build_schedules_view,
             build_session_view,
             build_settings_view,
         )
@@ -1832,6 +1826,7 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
 
         self._views: dict[str, QWidget] = {}
         self._views["Record"] = build_record_view(self)
+        self._views["Schedules"] = build_schedules_view(self)
         self._views["Library"] = build_library_view(self)
         self._views["Calendar"] = build_calendar_view(self)
         self._views["Session"] = build_session_view(self)
@@ -1901,7 +1896,6 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         self.summarize_btn.clicked.connect(self.on_summarize_local)
         self.settings_btn.clicked.connect(self.on_open_settings)
         self.browser_btn.clicked.connect(self.on_open_browser)
-        self.theme_toggle_btn.clicked.connect(self._on_theme_toggle)
         self.dictation_btn.toggled.connect(self._on_dictation_toggled)
         self.bookmark_btn.clicked.connect(self._on_bookmark_button)
         self.bookmarks_list.itemClicked.connect(
@@ -2629,22 +2623,38 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         self._onboarding_dialog = dialog
         dialog.show()
 
-    # ----------------------------------------------------- theme (Nov 21) --
-    def _refresh_theme_toggle_text(self) -> None:
-        """The toggle's text names the theme it will switch TO."""
-        target = "Light" if self.config.theme == "dark" else "Dark"
-        self.theme_toggle_btn.setText(f"{target} theme")
+    # ----------------------------------------------------- theme (Dec 2026) --
+    def _sync_dark_mode_checkbox(self) -> None:
+        """Set the Settings "Dark mode" checkbox from the live config.
 
-    def _on_theme_toggle(self) -> None:
-        """One button, light ↔ dark, through the existing machinery.
+        Blocked signals: a rebuild must not re-apply the theme it
+        is syncing from. Called on every Settings rebuild and
+        after every saved config, so the checkbox never disagrees
+        with the running theme.
+        """
+        check = getattr(self, "dark_mode_check", None)
+        if check is None:
+            return
+        check.blockSignals(True)
+        try:
+            check.setChecked(self.config.theme == "dark")
+        finally:
+            check.blockSignals(False)
+
+    def _on_dark_mode_toggled(self, checked: bool) -> None:
+        """The Settings "Dark mode" checkbox changed — apply it live.
 
         The choice persists in settings like any other: the new
         config is saved, then applied (window + app + meters),
-        exactly as a Settings save would. No theme code changed.
+        exactly as a Settings save would. No theme code changed —
+        the checkbox replaced the old header toggle (Nov 21 2026),
+        which used this same path.
         """
         from dataclasses import replace
 
-        new_theme = "light" if self.config.theme == "dark" else "dark"
+        new_theme = "dark" if checked else "light"
+        if new_theme == self.config.theme:
+            return
         new_config = replace(self.config, theme=new_theme)
         try:
             save_settings(new_config)
@@ -4578,7 +4588,8 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
 
         Library: refresh the session list, so a session recorded
         (or a folder moved) since the view was last visible
-        appears. Calendar: refresh the grid (the refresh Library
+        appears. Schedules: refresh the list and the app rows.
+        Calendar: refresh the grid (the refresh Library
         used to do before the split). Settings: rebuild the form
         from the live config, so the fields never go stale.
         """
@@ -4598,6 +4609,13 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         if name == "Library":
             self._refresh_library()
             self._refresh_disk_line()
+        elif name == "Schedules":
+            # Fresh list + app rows on every visit: an
+            # MCP-created schedule (or a newly started app)
+            # shows without waiting for the 2 s timer tick.
+            self._reload_schedules(force=True)
+            self._refresh_schedule_list()
+            self._refresh_schedule_app_combo()
         elif name == "Calendar":
             calendar = getattr(self, "calendar_widget", None)
             if calendar is not None:
@@ -5155,6 +5173,7 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         # rebuilds, so the snapshot must be the config's values,
         # not whatever edits the previous form left behind.
         self._sync_advanced_settings_controls()
+        self._sync_dark_mode_checkbox()
         self._settings_form_snapshot = (
             snapshot_config, snapshot_names,
             self._advanced_settings_values())
@@ -5251,10 +5270,10 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         self._apply_auto_detect_setting()
         # Nov 21 2026: the pre-roll feeder follows the saved
         # settings (rebuilt, never started while recording);
-        # the theme toggle text and the disk line follow the
+        # the Dark mode checkbox and the disk line follow the
         # saved theme / output root.
         self._setup_preroll_feeder()
-        self._refresh_theme_toggle_text()
+        self._sync_dark_mode_checkbox()
         self._refresh_disk_line()
         self._update_buttons()
 
@@ -5262,7 +5281,7 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         """A calendar badge was clicked: load that session.
 
         The same :meth:`load_session` path as opening from the
-        Recording Browser, then switch to the Session view so the
+        Search window, then switch to the Session view so the
         loaded session is what the user sees. Mid-recording (or a
         folder that vanished since the grid was built) shows a
         status message instead of raising into the click handler.
@@ -7562,16 +7581,16 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         self.show_view("Settings")
 
     def on_open_browser(self) -> None:
-        """Open the Recording Browser window."""
+        """Open the Search window."""
         try:
             from app.ui.browser import create_browser
             browser = create_browser(self.config, parent=self)
             browser.exec()
         except Exception as exc:  # noqa: BLE001 — surfaced to the user
-            QMessageBox.critical(self, "Recording Browser failed", str(exc))
+            QMessageBox.critical(self, "Search failed", str(exc))
             return
-        # The browser may have exported (or opened) a session: the
-        # chooser's status flags follow.
+        # The Search window may have exported (or opened) a session:
+        # the chooser's status flags follow.
         self._refresh_session_chooser()
         self._update_loaded_session_label()
         self._update_buttons()

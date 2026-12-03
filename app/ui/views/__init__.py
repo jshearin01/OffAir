@@ -15,6 +15,7 @@ from app.ui.views.library_view import build_library_view
 from app.ui.views.more_view import build_help_view, build_mcp_view
 from app.ui.views.people_view import build_people_view
 from app.ui.views.record_view import build_record_view
+from app.ui.views.schedules_view import build_schedules_view
 from app.ui.views.session_view import build_session_view
 from app.ui.views.settings_view import build_settings_view
 
@@ -22,8 +23,10 @@ from app.ui.views.settings_view import build_settings_view
 # since Nov 20 2026: every row is a view with a self-explanatory
 # name — the old "More" section header is gone, so MCP setup and
 # Help are rows like the rest, not grouped under a heading.
-VIEW_NAMES = ("Record", "Library", "Calendar", "Session", "People",
-              "Settings", "MCP setup", "Help")
+# Schedules sits right after Record (Dec 2026): it is part of
+# the recording job, not of review.
+VIEW_NAMES = ("Record", "Schedules", "Library", "Calendar", "Session",
+              "People", "Settings", "MCP setup", "Help")
 
 __all__ = [
     "VIEW_NAMES",
@@ -33,6 +36,7 @@ __all__ = [
     "build_mcp_view",
     "build_people_view",
     "build_record_view",
+    "build_schedules_view",
     "build_session_view",
     "build_settings_view",
 ]

@@ -6,14 +6,14 @@ time, for a set app — for example, Teams at 14:30. Built Nov 22
 
 ## How to use
 
-**By hand, in the app.** The Record view has a "Scheduled
-recordings" card under the Record card: pick a date and time
-(your local time), pick the app (the same app-picker values as
-manual recording — live audio sessions first, then the
-configured targets even when they are not running yet), add an
-optional meeting subject, and press **Schedule**. The list shows
-pending schedules and finished ones from the last week, each
-with its status. **Cancel selected** cancels a pending one.
+**By hand, in the app.** The Schedules page (left nav) holds the
+schedules: pick a date and time (your local time), pick the app
+(the same app-picker values as manual recording — live audio
+sessions first, then the configured targets even when they are
+not running yet), add an optional meeting subject, and press
+**Schedule**. The list shows pending schedules and finished ones
+from the last week, each with its status. **Cancel selected**
+cancels a pending one.
 
 **By an agent, through MCP.** The MCP server has three
 scheduling tools — `schedule_recording`, `list_schedules`,

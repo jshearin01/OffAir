@@ -1,10 +1,10 @@
 """Library view — the session list, search and source filter.
 
 The in-window library: search (text / semantic / hybrid, same
-modes as the Recording Browser), a source filter, the session list
+modes as the Search window), a source filter, the session list
 (newest first). Double-click a session — or Open — loads it in the
-Session view. The standalone Recording Browser dialog (header
-"Recordings" button) is still there for the transcript-preview
+Session view. The standalone Search window (header "Search"
+button) is still there for the transcript-preview
 side of the same library. The calendar lives on its own Calendar
 page now (Nov 20 2026) — the month grid needs the whole page
 width, so the list is no longer capped to make room for it.

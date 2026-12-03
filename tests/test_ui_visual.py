@@ -227,20 +227,42 @@ def test_empty_state_placeholders_are_present_and_unselectable(
         win.close()
 
 
-def test_settings_theme_picker_round_trips_light(qapp, tmp_path):
+def test_settings_theme_picker_round_trips_light(qapp, tmp_path,
+                                           monkeypatch):
+    """The Settings view's Dark mode checkbox round-trips the
+    theme and persists it; the standalone dialog preserves the
+    incoming theme (it no longer edits it)."""
+    import app.config as config_mod
+    import app.ui.main_window as mw
     from app.config import AppConfig
+    from app.ui.main_window import create_main_window
     from app.ui.settings_dialog import SettingsDialog
 
+    saved = []
+    monkeypatch.setattr(mw, "save_settings",
+                        lambda cfg: saved.append(cfg))
+    monkeypatch.setattr(config_mod, "save_settings",
+                        lambda cfg: saved.append(cfg))
     dlg = SettingsDialog(AppConfig(output_root=tmp_path))
     try:
-        assert dlg.theme_combo.currentData() == "light"
-        assert "Light" in dlg.theme_combo.currentText()
-        dlg.theme_combo.setCurrentIndex(
-            dlg.theme_combo.findData("dark"))
-        out = dlg.config_from_dialog()
-        assert out.theme == "dark"
+        assert dlg.config_from_dialog().theme == "light"
     finally:
         dlg.close()
+    win = create_main_window(AppConfig(output_root=tmp_path))
+    try:
+        win.show()
+        win.show_view("Settings")
+        qapp.processEvents()
+        assert win.dark_mode_check.isChecked() is False
+        win.dark_mode_check.setChecked(True)
+        qapp.processEvents()
+        assert win.config.theme == "dark"
+        assert saved and saved[-1].theme == "dark"
+        win.dark_mode_check.setChecked(False)
+        qapp.processEvents()
+        assert win.config.theme == "light"
+    finally:
+        win.close()
 
 
 def test_browser_empty_state_copy(qapp, tmp_path):
