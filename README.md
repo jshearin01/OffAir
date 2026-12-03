@@ -1,5 +1,7 @@
 # OffAir — Local Meeting Recorder, Transcriber & Speaker Learning
 
+> Website: <https://jshearin01.github.io/OffAir/>
+
 OffAir records Microsoft Teams (and other) calls on your own machine,
 transcribes them, tells speakers apart, and learns to recognise the
 people you meet with — all locally. No cloud, no GPU, no CUDA, no
