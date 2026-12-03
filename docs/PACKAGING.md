@@ -121,7 +121,7 @@ Installer (after the onedir build):
 "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" OffAir.iss
 ```
 
-Output: `installer\OffAir-Setup-1.0.7.exe`.
+Output: `installer\OffAir-Setup-1.0.8.exe`.
 
 ## Gotchas found during the first build (Nov 9 2026)
 
@@ -312,7 +312,7 @@ distribution, where a single file matters more than startup time.
 ## Installer (Inno Setup)
 
 Feasible and verified. Inno Setup 6.7.1 (free, `OffAir.iss` in the
-repo root) compiles the onedir bundle into `OffAir-Setup-1.0.7.exe`
+repo root) compiles the onedir bundle into `OffAir-Setup-1.0.8.exe`
 (~119 MB, lzma2/ultra). The 1.0.2 bundle is bigger than 1.0.1's
 (2,014 files vs 1,161) because the MCP stack (typer/rich/click)
 is now bundled. Per-user install, no admin rights needed:
@@ -337,7 +337,7 @@ PC") on first run on a fresh machine; the user clicks "More info" →
 remove that warning after the binary builds reputation. Not set up
 for the first build.
 
-## Release checklist (the routine flow, established across the 1.0.0–1.0.7 releases)
+## Release checklist (the routine flow, established across the 1.0.0–1.0.8 releases)
 
 - [ ] Build onedir from a clean checkout, run the smoke tests above
 - [x] Ship onedir via the installer (decision settled in 1.0.0 — see below)
