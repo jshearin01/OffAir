@@ -235,11 +235,15 @@ Live transcription (Nov 19 2026): while a recording runs, the
 transcript already grows in the Live transcript pane on the Record view in 25-second
 windows using the configured model (`base` by default — a 25 s
 chunk takes ~3.4 s, comfortably real-time), with provisional
-You/Remote labels. After every chunk the progress is saved to
+You/Remote labels. Optional pause-aware chunking (Settings,
+off by default) cuts ~6 s windows at pauses/valleys instead,
+so the live transcript trails by seconds rather than ~25 s, at
+roughly triple the CPU cost — see docs/TRANSCRIPTION.md for
+the measured fixture A/B behind the default. After every chunk the progress is saved to
 `transcript-live.json` in the session folder, so a crash loses at
 most the chunk in flight. When you stop, only the tail — the audio
 after the last completed window — is transcribed, then merged
-with the live chunks (duplicates at the 0.5 s overlaps are
+with the live chunks (duplicates at the overlaps are
 dropped) into the canonical `transcript.json` / `.txt` / `.srt`
 and `transcript-live.json` is deleted. If there is no live state
 (a crash before the first chunk, or an interrupted recording),
@@ -365,7 +369,10 @@ speaker into one cluster, so it is skipped by design.
 
 While a recording runs, the Near-live pane fills live in
 25-second windows (see §2 — live transcription uses the
-configured model, `base` by default). Click **Re-transcribe this recording (draft)** to transcribe a
+configured model, `base` by default), or in pause-aware
+~6-second windows cut at pauses/valleys when that Settings
+option is on (off by default; measured A/B in
+docs/TRANSCRIPTION.md). Click **Re-transcribe this recording (draft)** to transcribe a
 finished session the same way — the Record view says it is a
 draft whose speaker names are not final yet, so the label and
 the worker can never disagree. Base keeps up with real time too
@@ -851,7 +858,7 @@ app/
     embeddings.py        # ECAPA backends (SpeechBrain + ONNX) + pyannote + fallback
     matching.py          # cosine matching, confirm/correct learning loop
     session.py           # learn_from_session / suggest_for_session
-  nearlive/              # 25 s chunked transcription
+  nearlive/              # chunked transcription (25 s fixed / pause-aware)
     chunker.py           # ChunkedTranscriber, overlap dedup, watermark
   exports/               # LLM Markdown export + local LLM
     llm_export.py        # transcript-llm.md (no invented action items)
