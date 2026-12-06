@@ -108,8 +108,7 @@ def test_speakers_tab_has_play_and_rename_controls(qapp, tmp_path):
     assert "Rename" in win.rename_known_btn.text()
     assert "Play sample" in win.play_suggestion_btn.text()
     assert any("Play sample to hear" in t for t in _label_texts(win))
-    assert any("hear their voice before confirming" in t
-               for t in _label_texts(win))
+    assert any("Correct uses the name" in t for t in _label_texts(win))
 
 
 def test_play_and_rename_stay_disabled_for_placeholder_rows(

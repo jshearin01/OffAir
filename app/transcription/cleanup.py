@@ -109,9 +109,9 @@ ENTERPRISE_CLEAN_TXT = "transcript-enterprise-clean.txt"
 TRANSCRIPT_VARIANTS: tuple[str, ...] = ("original", "cleaned",
                                         "enterprise")
 TRANSCRIPT_VARIANT_LABELS: dict[str, str] = {
-    "original": "Original (verbatim)",
-    "cleaned": "Cleaned",
-    "enterprise": "Enterprise-cleaned",
+    "original": "Original (as spoken)",
+    "cleaned": "Cleaned up",
+    "enterprise": "Cleaned up with cloud AI",
 }
 #: Readable text file per variant (the file the toggle shows).
 #: "original" is the verbatim ``transcript.txt``; "cleaned" is

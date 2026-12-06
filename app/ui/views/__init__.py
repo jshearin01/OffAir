@@ -24,9 +24,12 @@ from app.ui.views.settings_view import build_settings_view
 # name — the old "More" section header is gone, so MCP setup and
 # Help are rows like the rest, not grouped under a heading.
 # Schedules sits right after Record (Dec 2026): it is part of
-# the recording job, not of review.
+# the recording job, not of review. MCP setup sits last, after
+# Help (Dec 2026 UX round, M13): it is a one-time connection
+# step, not a daily destination, and its prominence in the
+# middle of the nav overstated it.
 VIEW_NAMES = ("Record", "Schedules", "Library", "Calendar", "Session",
-              "People", "Settings", "MCP setup", "Help")
+              "People", "Settings", "Help", "MCP setup")
 
 __all__ = [
     "VIEW_NAMES",

@@ -626,19 +626,19 @@ def test_get_transcript_variant_clean_and_enterprise(tools, demo_root):
     # Default is the verbatim transcript, labelled as such.
     default = tools.get_transcript(budget.name)
     assert default["variant"] == "verbatim"
-    assert default["variant_label"] == "Original (verbatim)"
+    assert default["variant_label"] == "Original (as spoken)"
     assert default["note"] is None
     assert "twelve thousand" in default["text"]
     clean = tools.get_transcript(budget.name, variant="clean")
     assert clean["variant"] == "clean"
-    assert clean["variant_label"] == "Cleaned"
+    assert clean["variant_label"] == "Cleaned up"
     assert clean["format"] == "text"
     assert clean["segments"] is None
     assert clean["text"] == ("[00:00] John: Good morning everyone.\n")
     assert clean["note"] is None
     enterprise = tools.get_transcript(budget.name, variant="enterprise")
     assert enterprise["variant"] == "enterprise"
-    assert enterprise["variant_label"] == "Enterprise-cleaned"
+    assert enterprise["variant_label"] == "Cleaned up with cloud AI"
     assert "Good morning." in enterprise["text"]
     assert "external LLM" in (enterprise["note"] or "")
     assert "transcript text only" in (enterprise["note"] or "")
@@ -648,7 +648,7 @@ def test_get_transcript_variant_clean_and_enterprise(tools, demo_root):
     assert tools.get_transcript(budget.name,
                                 variant="cleaned")["variant"] == "clean"
     # Missing variant file: a clear error, not invented content.
-    with pytest.raises(ValueError, match="has no Cleaned transcript"):
+    with pytest.raises(ValueError, match="has no Cleaned up transcript"):
         tools.get_transcript(timeline.name, variant="clean")
     with pytest.raises(ValueError, match="unknown transcript variant"):
         tools.get_transcript(budget.name, variant="polished")

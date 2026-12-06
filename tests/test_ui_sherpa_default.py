@@ -81,7 +81,7 @@ def test_fresh_config_combo_defaults_to_sherpa(qapp, tmp_path):
         assert AppConfig().diarization_mode == "sherpa"
         assert win.diarize_mode_combo.currentData() == "sherpa"
         # The description names the mode that will run.
-        assert "sherpa-onnx" in win.diarize_warning_label.text()
+        assert "Tells every speaker apart" in win.diarize_warning_label.text()
         win.show()
         # The sherpa status label lives on the Session view — show it.
         win.show_view("Session")
@@ -134,10 +134,12 @@ def test_on_diarize_passes_sherpa_to_worker(qapp, tmp_path, monkeypatch):
         # closing the window with its thread still running aborts.
         assert _pump_until(
             qapp,
-            lambda: win.diarize_label.text().startswith("Done (sherpa/"))
-        # The status line names the mode that actually ran.
-        assert "sherpa" in win.diarize_label.text()
-        assert win.diarize_label.text().startswith("Done (sherpa/")
+            lambda: win.diarize_label.text().startswith("Done:"))
+        # The status line is plain language: speakers are named
+        # as people, never by model or raw label.
+        assert "Speaker A" in win.diarize_label.text()
+        assert "SPEAKER_" not in win.diarize_label.text()
+        assert win.diarize_label.text().startswith("Done:")
     finally:
         win.close()
 
@@ -156,14 +158,14 @@ def test_diarize_fallback_uses_configured_default_not_simple(
         win.diarize_mode_combo.setCurrentIndex(-1)
         qapp.processEvents()
         assert win.diarize_mode_combo.currentData() is None
-        assert "sherpa-onnx" in win.diarize_warning_label.text()
+        assert "Tells every speaker apart" in win.diarize_warning_label.text()
         win.session_dir = tmp_path
         win.on_diarize()
         assert seen == ["sherpa"]
         assert "simple" not in seen
         assert _pump_until(
             qapp,
-            lambda: win.diarize_label.text().startswith("Done (sherpa/"))
+            lambda: win.diarize_label.text().startswith("Done:"))
     finally:
         win.close()
 
@@ -186,7 +188,7 @@ def test_diarize_fallback_follows_config_when_simple_configured(
         assert seen == ["simple"]
         assert _pump_until(
             qapp,
-            lambda: win.diarize_label.text().startswith("Done (simple/"))
+            lambda: win.diarize_label.text().startswith("Done:"))
     finally:
         win.close()
 
@@ -227,7 +229,7 @@ def test_progress_bars_hide_after_finish(qapp, tmp_path):
             "session_dir": str(tmp_path)})
         qapp.processEvents()
         assert win.diarize_progress.isVisible() is False
-        assert win.diarize_label.text().startswith("Done (sherpa/")
+        assert win.diarize_label.text().startswith("Done:")
         # Near-live.
         win._nearlive_worker = None
         win.nearlive_progress.setVisible(True)
@@ -237,6 +239,6 @@ def test_progress_bars_hide_after_finish(qapp, tmp_path):
             "session_dir": str(tmp_path)})
         qapp.processEvents()
         assert win.nearlive_progress.isVisible() is False
-        assert "Done:" in win.nearlive_label.text()
+        assert "Done" in win.nearlive_label.text()
     finally:
         win.close()

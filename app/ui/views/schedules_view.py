@@ -42,8 +42,8 @@ def build_schedules_view(win) -> QWidget:
         "while OffAir is running. A due schedule fires even if "
         "you are on another page; one whose time passed while "
         "the app was closed expires instead of firing late. "
-        "Schedules can also be created by an agent through the "
-        "MCP tools — those appear here too.")
+        "Schedules can also be created by an AI agent connected "
+        "to OffAir — those appear here too.")
     hint.setObjectName("hint")
     hint.setWordWrap(True)
     layout.addWidget(hint)
@@ -52,6 +52,7 @@ def build_schedules_view(win) -> QWidget:
     # "No recordings scheduled" is the empty state (see
     # MainWindow._refresh_schedule_list).
     layout.addWidget(win.schedule_list, 1)
+    layout.addWidget(win.schedule_selection_hint_label)
 
     # The add form: one card, labelled rows, the same widgets the
     # Record-view card used — only the layout is new.
@@ -66,7 +67,7 @@ def build_schedules_view(win) -> QWidget:
     form = QFormLayout()
     form.setContentsMargins(0, 0, 0, 0)
     form.setSpacing(8)
-    form.addRow("When:", win.schedule_datetime)
+    form.addRow("When (date and time):", win.schedule_datetime)
     form.addRow("App:", win.schedule_app_combo)
     form.addRow("Subject:", win.schedule_subject_edit)
     form_layout.addLayout(form)

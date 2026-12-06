@@ -105,8 +105,8 @@ def test_transcript_toggle_and_reclean(qapp, tmp_path, monkeypatch):
             win.transcript_view_combo.findData("cleaned"))
         qapp.processEvents()
         texts = _list_texts(win)
-        assert len(texts) == 1 and "Re-clean" in texts[0]
-        # Re-clean (Transcript tab button): writes the artifact and
+        assert len(texts) == 1 and "Clean up transcript" in texts[0]
+        # Clean up (Transcript tab button): writes the artifact and
         # the list now shows the cleaned text.
         assert win.reclean_btn.isEnabled()
         win.reclean_btn.click()

@@ -125,8 +125,9 @@ def test_onboarding_marker_helpers_use_explicit_path(tmp_path):
 def test_onboarding_text_names_downloads_and_local_only():
     from app.ui.main_window import ONBOARDING_TEXT
 
-    assert "~142 MB" in ONBOARDING_TEXT
-    assert "~33 MB" in ONBOARDING_TEXT
+    assert "~175 MB total" in ONBOARDING_TEXT
+    assert "Whisper" not in ONBOARDING_TEXT
+    assert "sherpa" not in ONBOARDING_TEXT.lower()
     assert "stays on this machine" in ONBOARDING_TEXT
 
 
@@ -189,7 +190,7 @@ def test_nav_stays_flat_nine_entries(qapp, tmp_path):
         nav = win.findChild(QListWidget, "navList")
         assert [win.tabs.tabText(i) for i in range(win.tabs.count())] == [
             "Record", "Schedules", "Library", "Calendar", "Session",
-            "People", "Settings", "MCP setup", "Help"]
+            "People", "Settings", "Help", "MCP setup"]
         assert nav is not None
         assert nav.count() == 9
         assert not any("More" in nav.item(i).text()
@@ -214,7 +215,10 @@ def test_dictation_toggle_hides_app_side(qapp, tmp_path):
         qapp.processEvents()
         assert win.process_combo.isVisible()
         assert win.system_meter.isVisible()
-        assert not win.dictation_note_label.isVisible()
+        # The short dictation hint stays visible when off, so the
+        # toggle is explained before it is ever pressed (M3).
+        assert win.dictation_note_label.isVisible()
+        assert "only your microphone" in win.dictation_note_label.text()
     finally:
         win.close()
 
@@ -242,9 +246,9 @@ def test_person_page_lists_meetings_and_utterances(qapp, tmp_path):
         win._show_person_page("aLiCe")
         qapp.processEvents()
         assert win.person_utterances_list.count() == 2
-        assert "2 utterance" in win.person_summary_label.text()
+        assert "2 things said" in win.person_summary_label.text()
         assert win.person_sessions_list.count() == 1
-        assert "2 utterance" in win.person_sessions_list.item(0).text()
+        assert "2 things said" in win.person_sessions_list.item(0).text()
         assert win.person_utterances_list.count() == 2
         assert "Hello everyone" in win.person_utterances_list.item(0).text()
         # No voice sample without audio: the button is disabled,
@@ -476,11 +480,17 @@ def test_live_items_are_provisional_styled(qapp, tmp_path):
         qapp.processEvents()
         assert win.nearlive_list.count() == 1
         item = win.nearlive_list.item(0)
-        assert "(provisional)" in item.text()
+        # Draft styling stays (italic, grey) but the per-item
+        # "(provisional)" suffix is gone — Draft is stated once
+        # in the pane header, and no model name leaks into the
+        # visible label.
+        assert "(provisional)" not in item.text()
+        assert "hello world" in item.text()
         assert item.font().italic()
         assert item.foreground().color() == QColor("#6B7280")
-        assert "provisional" in win.live_model_label.text()
-        assert "Whisper base" in win.live_model_label.text()
+        assert "provisional" not in win.live_model_label.text().lower()
+        assert "Whisper" not in win.live_model_label.text()
+        assert "Draft" in win.live_model_label.text()
     finally:
         win.close()
 
@@ -518,7 +528,8 @@ def test_disk_line_renders_in_library(qapp, tmp_path):
         win.set_view("Library")
         qapp.processEvents()
         assert "Free space:" in win.disk_status_label.text()
-        assert "Retention would delete" in win.disk_status_label.text()
+        assert "deleted automatically" in win.disk_status_label.text()
+        assert "transcripts are kept" in win.disk_status_label.text()
     finally:
         win.close()
 
@@ -556,7 +567,7 @@ def test_enterprise_variant_renders_text_lines_without_timings(qapp, tmp_path):
         win.load_session(session)
         index = win.transcript_view_combo.findData("enterprise")
         assert index >= 0
-        assert "Enterprise-cleaned" in win.transcript_view_combo.itemText(index)
+        assert "Cleaned up with cloud AI" in win.transcript_view_combo.itemText(index)
         win.transcript_view_combo.setCurrentIndex(index)
         qapp.processEvents()
         assert win.segments_list.count() == 2
@@ -669,15 +680,16 @@ def test_transport_buttons_are_not_compressed(qapp, tmp_path):
 
 
 def test_search_button_label_and_dialog_title(qapp, tmp_path):
-    """The header button reads "Search" (not "Recordings") and the
-    dialog it opens is titled "Search recordings" throughout."""
+    """The header button reads "Search transcripts" — the Library
+    search box filters the list, the window searches what was
+    said — and the dialog it opens is titled "Search recordings"
+    throughout."""
     from PyQt6.QtWidgets import QLabel
 
     from app.ui.browser import create_browser
     win = _make_window(qapp, tmp_path)
     try:
-        assert win.browser_btn.text() == "Search"
-        assert "Recordings" not in win.browser_btn.text()
+        assert win.browser_btn.text() == "Search transcripts"
         assert not hasattr(win, "theme_toggle_btn")
         browser = create_browser(win.config, parent=win)
         try:

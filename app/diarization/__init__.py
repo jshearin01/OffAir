@@ -42,20 +42,20 @@ from app.diarization.sherpa import MODE_LABEL as SHERPA_MODE_LABEL
 DIARIZATION_MODES: dict[str, dict] = {
     "simple": {
         "label": "Simple — You vs Remote (no token, fast)",
-        "description": "Labels segments by mic vs system track energy. "
-                       "No model, no download, instant.",
+        "description": "Tells your voice apart from everyone else's "
+                       "by which audio track they are on. No model, "
+                       "no download, instant.",
     },
     "full": {
         "label": "Full — pyannote (needs HF token)",
-        "description": "Multi-speaker diarization via pyannote.audio. "
-                       "Needs a Hugging Face token and accepted licences.",
+        "description": "Tells every speaker apart. Needs a Hugging "
+                       "Face token and accepted licences.",
     },
     "sherpa": {
         "label": SHERPA_MODE_LABEL,
-        "description": "Multi-speaker diarization via sherpa-onnx "
-                       "(pyannote segmentation ONNX + ERes2Net). "
-                       "No token; models (~33 MB) download once on "
-                       "first use from GitHub releases.",
+        "description": "Tells every speaker apart. No token; the "
+                       "speaker models (~33 MB) download once on "
+                       "first use, then work offline.",
     },
 }
 

@@ -218,15 +218,16 @@ def test_help_tab_geometry_clean_at_1280x800_both_themes(
 
 
 def test_main_window_has_help_view_last(qapp, tmp_path):
-    """The Help view exists and is the last nav entry — reference
-    material after the record → process → review flow, not in the
-    middle of it."""
+    """The Help view exists near the end of the nav — reference
+    material after the record → process → review flow, with MCP
+    setup (a one-time connection step) last of all."""
     from app.config import AppConfig
     from app.ui.main_window import create_main_window
 
     win = create_main_window(AppConfig(output_root=tmp_path))
     try:
-        assert win.tabs.tabText(win.tabs.count() - 1) == "Help"
+        assert win.tabs.tabText(win.tabs.count() - 2) == "Help"
+        assert win.tabs.tabText(win.tabs.count() - 1) == "MCP setup"
         assert hasattr(win, "help_tab")
     finally:
         win.close()

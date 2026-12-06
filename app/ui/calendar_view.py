@@ -128,8 +128,11 @@ def badge_text(summary: SessionSummary,
     """
     app_name = summary.app_name or summary.source_detail or "Unknown"
     source_label = SOURCE_LABELS.get(summary.source, "Other")
-    text = (f"{session_time_text(summary)} · {app_name} · "
-            f"{source_label}")
+    if source_label.lower() == app_name.lower():
+        text = f"{session_time_text(summary)} · {app_name}"
+    else:
+        text = (f"{session_time_text(summary)} · {app_name} · "
+                f"{source_label}")
     if subject and subject.strip():
         text += f" — {subject.strip()}"
     return text
@@ -291,10 +294,16 @@ if QT_AVAILABLE:
                 self.entry.summary.source, "Other")
             first = (f"{session_time_text(self.entry.summary)} · "
                      f"{app_name}")
-            second = source_label
-            if self.entry.subject:
-                second += f" — {self.entry.subject}"
-            return f"{first}\n{second}"
+            # The source line is dropped when it would only repeat
+            # the app name ("Teams / Teams"); the subject, when
+            # there is one, is the second line on its own.
+            if source_label.lower() == app_name.lower():
+                second = self.entry.subject or ""
+            else:
+                second = source_label
+                if self.entry.subject:
+                    second += f" — {self.entry.subject}"
+            return first if not second else f"{first}\n{second}"
 
         def text(self) -> str:
             """The single-line badge text (time · app · source …)."""
@@ -669,10 +678,25 @@ if QT_AVAILABLE:
                 self._grid.setRowStretch(row, 1)
                 for col, day_num in enumerate(week):
                     if day_num == 0:
+                        # Days before the 1st / after the last day
+                        # of the month still get a cell, so the
+                        # grid reads as a complete month instead of
+                        # a broken first week.
+                        self._grid.addWidget(
+                            self._make_empty_cell(), row, col)
                         continue
                     day = date(self._year, self._month, day_num)
                     self._grid.addWidget(
                         self._make_day_cell(day), row, col)
+
+        def _make_empty_cell(self) -> QFrame:
+            """A blank day cell for days outside this month."""
+            cell = QFrame()
+            cell.setObjectName("card")
+            layout = QVBoxLayout(cell)
+            layout.setContentsMargins(6, 4, 6, 4)
+            layout.addStretch(1)
+            return cell
 
         def _rebuild_week(self) -> None:
             """Work week: Mon–Fri columns for the anchor's week."""

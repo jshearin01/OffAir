@@ -274,7 +274,7 @@ def test_browser_empty_state_copy(qapp, tmp_path):
         browser.show()
         qapp.processEvents()
         assert browser.session_list.count() == 0
-        assert "No sessions yet" in browser.status_label.text()
+        assert "No recordings yet" in browser.status_label.text()
         browser.search_edit.setText("December")
         qapp.processEvents()
         # No sessions exist, so any search reports no matches and

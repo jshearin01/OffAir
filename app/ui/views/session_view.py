@@ -1,14 +1,15 @@
 """Session view — the one open session, and everything done to it.
 
-Transcript (Original / Cleaned / Enterprise-cleaned toggle,
-Re-clean, Polish, enterprise cleanup, click a segment to play
-it), the waveform timeline, bookmarks, speaker suggestions +
+Transcript (Original / Cleaned up / Cleaned up with cloud AI
+toggle, Clean up, Polish, cloud AI cleanup, click a segment to
+play it), the waveform timeline, bookmarks, speaker suggestions +
 the rename panel for this session, and the Process actions
-(Transcribe, Diarize, Export & local LLM) with their progress.
-Scrollable: the groups together need more than the ~640 px a
-1280x800 window gives the view. When nothing is loaded, a real
-empty state shows instead of a blank transcript — the actions
-stay disabled until a session is opened from the Library.
+(Transcribe, Label speakers, Export & local LLM) with their
+progress. Scrollable: the groups together need more than the
+~640 px a 1280x800 window gives the view. When nothing is
+loaded, a real empty state shows instead of a blank transcript
+— the actions stay disabled until a session is opened from the
+Library.
 """
 from __future__ import annotations
 
@@ -38,6 +39,18 @@ def build_session_view(win) -> QWidget:
     win.session_empty_label.setObjectName("hint")
     win.session_empty_label.setWordWrap(True)
     layout.addWidget(win.session_empty_label)
+    # Plain title + what this view is (Dec 2026 UX round, m6):
+    # the nav label "Session" alone does not say what lives here.
+    session_title = QLabel("Open recording")
+    session_title.setObjectName("sectionTitle")
+    layout.addWidget(session_title)
+    session_hint = QLabel(
+        "The recording picked below — its transcript, speakers, "
+        "and processing. Open one from the Library, or pick one "
+        "here.")
+    session_hint.setObjectName("hint")
+    session_hint.setWordWrap(True)
+    layout.addWidget(session_hint)
     layout.addWidget(win.loaded_session_label)
     # Dictation sessions say so plainly, with the spoken-side-only
     # wording (hidden for every other session).
@@ -52,7 +65,7 @@ def build_session_view(win) -> QWidget:
     # it — same path as opening from the Library.
     chooser_row = QHBoxLayout()
     chooser_row.setSpacing(8)
-    chooser_label = QLabel("Session:")
+    chooser_label = QLabel("Recording:")
     chooser_label.setObjectName("fieldLabel")
     chooser_row.addWidget(chooser_label)
     chooser_row.addWidget(win.session_combo, 1)
@@ -75,7 +88,7 @@ def build_session_view(win) -> QWidget:
     layout.addWidget(transcript_title)
     view_row = QHBoxLayout()
     view_row.setSpacing(8)
-    view_label = QLabel("Show:")
+    view_label = QLabel("Transcript version:")
     view_label.setObjectName("fieldLabel")
     view_row.addWidget(view_label)
     view_row.addWidget(win.transcript_view_combo, 1)
@@ -88,8 +101,24 @@ def build_session_view(win) -> QWidget:
     waveform_title.setObjectName("fieldLabel")
     layout.addWidget(waveform_title)
     layout.addWidget(win.waveform_widget)
+    waveform_legend = QLabel(
+        "Colours match the speaker names in the transcript. "
+        "Red ticks are bookmarks.")
+    waveform_legend.setObjectName("hint")
+    waveform_legend.setWordWrap(True)
+    layout.addWidget(waveform_legend)
     layout.addWidget(win.segments_list)
     layout.addWidget(win.cleanup_label)
+    cleanup_hint = QLabel(
+        "Three ways to tidy the transcript — Clean up transcript "
+        "(fillers out, names fixed, stays on this machine) · "
+        "Polish with on-device AI (rewritten, stays on this "
+        "machine) · Clean up with cloud AI (rewritten by a cloud "
+        "service — transcript text leaves this machine). Use the "
+        "Transcript version list above to compare them.")
+    cleanup_hint.setObjectName("hint")
+    cleanup_hint.setWordWrap(True)
+    layout.addWidget(cleanup_hint)
 
     # Bookmarks for the loaded session: click one to hear that
     # moment and highlight the segment; add one at the moment
@@ -116,15 +145,14 @@ def build_session_view(win) -> QWidget:
     layout.addWidget(sugg_title)
     layout.addWidget(win.suggest_btn)
     layout.addWidget(win.suggestions_list)
+    layout.addWidget(win.suggestion_status_label)
     sugg_row = QHBoxLayout()
     sugg_row.addWidget(win.play_suggestion_btn)
     sugg_row.addWidget(win.confirm_btn)
     sugg_row.addWidget(win.correct_btn)
     layout.addLayout(sugg_row)
     sugg_hint = QLabel(
-        "Not sure who a suggestion is? Select it and Play sample "
-        "to hear their voice before confirming. Correct uses the "
-        "name in the rename panel below.")
+        "Correct uses the name in the rename panel below.")
     sugg_hint.setObjectName("hint")
     sugg_hint.setWordWrap(True)
     layout.addWidget(sugg_hint)
@@ -155,7 +183,7 @@ def build_session_view(win) -> QWidget:
     transcribe_layout.addWidget(win.transcribe_label)
     layout.addWidget(transcribe_group)
 
-    diarize_group = QGroupBox("Diarization")
+    diarize_group = QGroupBox("Speaker labelling")
     diarize_layout = QVBoxLayout(diarize_group)
     diarize_mode_label = QLabel("Mode:")
     diarize_mode_label.setObjectName("fieldLabel")

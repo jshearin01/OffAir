@@ -48,8 +48,8 @@ account. Audio, transcripts and voice profiles never leave the machine.
   conversation — cleaned into a readable note.
 - **Enterprise cleanup (opt-in).** Sends transcript text only to the
   Claude Code CLI on this machine and writes a third, explicitly
-  labelled "Enterprise-cleaned" variant. Audio never leaves the
-  machine; the verbatim transcript is never changed.
+  labelled "Cleaned up with cloud AI" variant. Audio never leaves
+  the machine; the as-spoken transcript is never changed.
 - **Waveform.** The Session view shows the session's loudness,
   coloured by speaker, with bookmark markers; click it to hear
   that moment.
@@ -106,8 +106,8 @@ devices.
 The workflow is: record → transcribe → diarize → name/learn speakers
 → export or search. Every step runs on-device, in a background thread,
 so the UI stays responsive. By default the whole pipeline runs
-**automatically when a recording stops** — transcribe (base) →
-diarize (sherpa) → identify speakers — with progress in the status
+**automatically when a recording stops** — transcribe → label
+speakers → identify speakers — with progress in the status
 bar; turn it off in Settings ("Automatically process recordings")
 and the manual buttons do the same steps on demand. The first run
 downloads the Whisper base model (~142 MB) and the sherpa models
@@ -246,8 +246,8 @@ and `transcript-live.json` is deleted. If there is no live state
 Stop falls back to transcribing the whole file. Pausing the
 recording pauses live transcription too; it resumes with the
 recording. On a first run the model download is shown as
-"Downloading Whisper base (~142 MB) — first run only" with
-elapsed time — faster-whisper gives no byte-level download
+"Getting transcription ready — first run only" with elapsed
+time — faster-whisper gives no byte-level download
 progress, so there is no progress bar for it.
 
 | Model | Size | Speed on CPU | Accuracy |
@@ -272,11 +272,12 @@ result = TranscriptionEngine(model_size="base").transcribe_session(
 print(result.text)
 ```
 
-### 3. Diarize
+### 3. Label speakers
 
-By default diarization runs automatically after transcription
-when a recording stops (sherpa mode) — or pick a mode and click
-**Diarize session** to run it manually. It writes
+By default speaker labelling runs automatically after
+transcription when a recording stops (sherpa mode) — or pick a
+mode and click **Label speakers in this recording** to run it
+manually. It writes
 `diarization.json`, adds a `"speaker"` label to each segment in
 `transcript.json`, and re-exports the `.txt` / `.srt` with labels
 shown as `[00:00] Speaker: text`. Click a segment to play that part
@@ -288,7 +289,8 @@ the app says so instead of crashing).
   plus 3D-Speaker ERes2Net embeddings, with threshold-based
   clustering (no fixed speaker count; an expected-speaker hint is
   optional in Settings). Models (~33 MB) download once on first use
-  from public GitHub releases into `~/.offair/models/`, then work
+  from public GitHub releases into `~/.offair/models/`, verified
+  against pinned sizes and SHA-256 hashes before use, then work
   offline. Installed by default with `pip install -r requirements.txt`.
   On the 61-second test
   recording it got 9/9 turns right in ~20 s using ~274 MB RAM.
@@ -363,11 +365,10 @@ speaker into one cluster, so it is skipped by design.
 
 While a recording runs, the Near-live pane fills live in
 25-second windows (see §2 — live transcription uses the
-configured model, `base` by default). Click **Run near-live
-(chunked) on session** to transcribe a finished session the same
-way, with the same configured model — the Record view says which
-one ("Transcribing with Whisper base"), so the label and the
-worker can never disagree. Base keeps up with real time too
+configured model, `base` by default). Click **Re-transcribe this recording (draft)** to transcribe a
+finished session the same way — the Record view says it is a
+draft whose speaker names are not final yet, so the label and
+the worker can never disagree. Base keeps up with real time too
 (measured RTF ~0.135: a 25 s chunk takes ~3.4 s), so there is no
 need to pin near-live to tiny. Chunk boundaries can split
 segments, so a near-live transcript has more, shorter segments
@@ -382,7 +383,7 @@ same list in the main window) for a list of all sessions (newest first).
 Each row shows the session's name and date, then its duration,
 speakers and recording source ("Teams", "Browser",
 "Claude Code"…). The Session view's "Loaded session" line carries the
-full status — "Recorded · Transcribed · Diarized · Speakers identified",
+full status — "Recorded · Transcribed · Speakers labelled · Speakers identified",
 or "Recorded — not transcribed yet". Click a session to read its transcript or export it.
 
 The **Source** dropdown next to the search box filters the list to
@@ -430,7 +431,8 @@ Semantic search uses `sentence-transformers/all-MiniLM-L6-v2`
 (384-dim) exported to ONNX and run locally with onnxruntime on CPU
 — no torch, no transformers, no cloud, no Hugging Face token. The
 int8 model (~22 MB) downloads once on first semantic use into
-`~/.offair/models/all-MiniLM-L6-v2/`; after that it works fully
+`~/.offair/models/all-MiniLM-L6-v2/`, verified against pinned
+sizes and SHA-256 hashes before use; after that it works fully
 offline. Chunk embeddings live in `search_index.db` in the recordings
 root and are indexed incrementally. Measured: index build 0.4 s with
 the model cached, query ~2–7 ms. Single-word queries are noisier than
@@ -554,13 +556,13 @@ names-dictionary word protected from being "fixed". The model
 downloads once (~3.5 MB, hash-verified) on first use and then
 works fully offline; if the download fails, cleanup degrades to
 the rules alone and says so. Settings has a toggle and a
-balanced/careful mode choice. The Session view's transcript has an **Original / Cleaned**
-toggle and a **Re-clean transcript** button. An optional **Polish
-with local LLM** button (off by default; Settings can enable it
-for the auto-process chain) rewrites the cleaned transcript with
-the local Ollama model into `transcript-polished.md`, clearly
-marked as an AI rewrite — never a replacement for the verbatim
-transcript. A names dictionary (`~/.offair/names_dictionary.json`,
+balanced/careful mode choice. The Session view's transcript has an **Original (as spoken) /
+Cleaned up** toggle and a **Clean up transcript** button. An
+optional **Polish with on-device AI** button (off by default;
+Settings can enable it for the auto-process chain) rewrites the
+cleaned-up transcript with the local Ollama model into
+`transcript-polished.md`, clearly marked as an AI rewrite —
+never a replacement for the as-spoken transcript. A names dictionary (`~/.offair/names_dictionary.json`,
 editable in Settings; renaming a speaker adds their name
 automatically) biases Whisper at decode time via faster-whisper's
 `initial_prompt` and corrects known mishearings afterwards

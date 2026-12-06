@@ -368,7 +368,15 @@ class McpSetupWidget(QWidget if QT_AVAILABLE else object):  # type: ignore[misc]
         privacy.setWordWrap(True)
         layout.addWidget(privacy)
 
-        layout.addWidget(self._field_label("Run the server:"))
+        # The command label says which copy of OffAir it starts
+        # (Dec 2026 UX round, M13): a source-checkout command
+        # pasted on another machine starts nothing.
+        command_label = (
+            "Run the server (this installed copy of OffAir):"
+            if self._command.mode == "frozen" else
+            "Run the server (this copy of OffAir, running from "
+            "source code):")
+        layout.addWidget(self._field_label(command_label))
         command_row = QHBoxLayout()
         command_row.setSpacing(8)
         self.command_edit = QLineEdit(self._command.run_command)

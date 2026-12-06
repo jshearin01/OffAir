@@ -46,6 +46,19 @@ def build_people_view(win) -> QWidget:
     known_title = QLabel("Known speakers (learned in earlier calls)")
     known_title.setObjectName("sectionTitle")
     list_layout.addWidget(known_title)
+    # The instruction sits ABOVE the buttons, at normal size
+    # (Dec 2026 UX round, M10): below the buttons it read as a
+    # footnote, and the buttons looked dead until a row was
+    # picked — now the order says what to do first.
+    known_hint = QLabel(
+        "Select a person, then Play sample to hear their "
+        "voice, Rename to change their name in every recording, "
+        "or Open person page to see their meetings and everything "
+        "they said. Rename opens the rename panel on the Session "
+        "view, filled in for the person you picked.")
+    known_hint.setObjectName("hint")
+    known_hint.setWordWrap(True)
+    list_layout.addWidget(known_hint)
     list_layout.addWidget(win.known_speakers_list)
     known_row = QHBoxLayout()
     known_row.addWidget(win.play_known_btn)
@@ -57,15 +70,6 @@ def build_people_view(win) -> QWidget:
     win.open_person_btn.clicked.connect(win._on_open_person_page)
     known_row.addWidget(win.open_person_btn)
     list_layout.addLayout(known_row)
-    known_hint = QLabel(
-        "Select a speaker above, then Play sample to hear their "
-        "voice, Rename to change their name in every session, or "
-        "Open person page to see their meetings and everything "
-        "they said. Rename opens the rename panel on the Session "
-        "view, filled in for the speaker you picked.")
-    known_hint.setObjectName("hint")
-    known_hint.setWordWrap(True)
-    list_layout.addWidget(known_hint)
     list_layout.addStretch(1)
 
     stack = QStackedWidget()

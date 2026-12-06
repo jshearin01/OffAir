@@ -2,9 +2,9 @@
 
 The in-window library: search (text / semantic / hybrid, same
 modes as the Search window), a source filter, the session list
-(newest first). Double-click a session — or Open — loads it in the
-Session view. The standalone Search window (header "Search"
-button) is still there for the transcript-preview
+(newest first). Double-click a session — or Open — loads it in
+the Session view. The standalone Search window (header "Search
+transcripts" button) is still there for the transcript-preview
 side of the same library. The calendar lives on its own Calendar
 page now (Nov 20 2026) — the month grid needs the whole page
 width, so the list is no longer capped to make room for it.
@@ -129,8 +129,8 @@ def build_library_view(win) -> QWidget:
         "Every recording, starred first, then newest first, grouped "
         "by week. Search by exact words or by meaning; filter by "
         "what a recording is of, or by who spoke in it. Open a "
-        "session to work on it — transcript, speakers and "
-        "processing all follow the opened session.")
+        "recording to work on it — its transcript, speakers and "
+        "processing follow it.")
     hint.setObjectName("hint")
     hint.setWordWrap(True)
     layout.addWidget(hint)
@@ -147,10 +147,10 @@ def build_library_view(win) -> QWidget:
     win.library_mode_combo = QComboBox()
     win.library_mode_combo.setMinimumHeight(40)
     win.library_mode_combo.addItem(
-        "Text — exact words (fast, always works offline)", "text")
+        "Text — exact words (fast, always works)", "text")
     win.library_mode_combo.addItem(
-        "Semantic — meaning (downloads the MiniLM model once, "
-        "~22 MB)", "semantic")
+        "Semantic — by meaning (first use takes a moment)",
+        "semantic")
     win.library_mode_combo.addItem(
         "Hybrid — exact matches first, then meaning (recommended)",
         "hybrid")
@@ -184,7 +184,7 @@ def build_library_view(win) -> QWidget:
 
     # The list fills the page now that the calendar has its own
     # page (Nov 20 2026): no maximum height any more.
-    sessions_label = QLabel("Sessions:")
+    sessions_label = QLabel("Recordings:")
     sessions_label.setObjectName("fieldLabel")
     layout.addWidget(sessions_label)
     win.library_list = QListWidget()
