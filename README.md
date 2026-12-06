@@ -423,8 +423,9 @@ The search box has a mode dropdown (default: **Hybrid**):
 - **Hybrid** (default) — both at once: exact substring matches
   first, then semantic matches, de-duplicated. If the MiniLM
   model is unavailable (not installed, offline), hybrid falls
-  back to text search instead of failing — the browser says the
-  semantic part is unavailable.
+  back to BM25 lexical search (stemmed, phrase-aware, with fuzzy
+  names-dictionary aliases; no download needed) instead of
+  failing — the browser says the semantic part is unavailable.
 
 Semantic search uses `sentence-transformers/all-MiniLM-L6-v2`
 (384-dim) exported to ONNX and run locally with onnxruntime on CPU
@@ -829,6 +830,7 @@ app/
     source.py            # recording source enum, detection, backfill
     browser.py           # Recording Browser data + search
     semantic_search.py   # MiniLM ONNX embeddings + search_index.db
+    bm25_search.py       # BM25 lexical fallback tier (no model needed)
   calendar/
     outlook.py           # Outlook calendar linking (READ-ONLY):
                          # match a session to its calendar event via

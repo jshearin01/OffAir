@@ -37,9 +37,9 @@ Errors: bad input (unknown mode, bad ``since``, unknown session)
 raises :class:`ValueError`. The MCP server surface turns that
 into a tool error; direct callers catch it the same way. A
 missing semantic model is NOT an error for ``search_meetings``
-in ``hybrid`` mode (it falls back to text, like the browser) or
-for ``semantic`` mode (it falls back to text and says so in the
-returned ``note``) — search must never fail outright just because
+in ``hybrid`` mode (it falls back to BM25 lexical search, like
+the browser) or for ``semantic`` mode (it falls back to BM25
+lexical search and says so in the returned ``note``) — search must never fail outright just because
 a model download is unavailable offline.
 """
 from __future__ import annotations
@@ -53,6 +53,7 @@ from app.exports.local_llm import OllamaClient
 from app.speakers.people import get_speaker_detail
 from app.storage.bookmarks import list_bookmarks as list_session_bookmarks
 from app.storage.browser import (
+    bm25_search,
     hybrid_search,
     list_session_summaries,
     load_session_transcript,
@@ -393,8 +394,9 @@ class OffAirMCPTools:
         session dict (see :func:`_summary_to_dict`) plus ``score``,
         ``match_type`` and ``snippet`` when the mode produced them.
         When the semantic model is unavailable the search falls back
-        to text and ``note`` says so — it never fails outright. An
-        empty query lists every session.
+        to BM25 lexical search (``mode="bm25"``, stemmed + fuzzy
+        names-dictionary aliases) and ``note`` says so — it never
+        fails outright. An empty query lists every session.
         """
         limit = self._validate_limit(limit)
         source_filter = _validate_source_filter(source)
@@ -458,24 +460,33 @@ class OffAirMCPTools:
                     hits = index.semantic_search(query, top_k=pool)
             except ModelNotAvailableError as exc:
                 logger.info("search_meetings: semantic model unavailable "
-                            "(%s); falling back to text search", exc)
-                fallback = search_sessions(self.output_root, query,
-                                           mode="text",
-                                           speaker=speaker_filter)
+                            "(%s); falling back to BM25 lexical search",
+                            exc)
                 results = []
-                for summary in fallback:
+                for hit in bm25_search(self.output_root, query,
+                                       top_k=pool):
+                    summary = summaries.get(hit.session_id)
+                    if summary is None:
+                        continue
                     entry = _summary_to_dict(summary)
                     if (source_filter is not None
                             and entry["source"] != source_filter):
                         continue
-                    entry.update({"score": None, "match_type": "text",
-                                  "snippet": None})
+                    if not _speaker_matches(entry["speakers"],
+                                            speaker_filter):
+                        continue
+                    entry.update({
+                        "score": (round(float(hit.score), 3)
+                                  if hit.match_type == "bm25" else None),
+                        "match_type": hit.match_type,
+                        "snippet": hit.snippet or None})
                     results.append(entry)
                     if len(results) >= limit:
                         break
-                return {"mode": "text",
+                return {"mode": "bm25",
                         "note": ("Semantic search is unavailable "
-                                 f"({exc}); fell back to text search."),
+                                 f"({exc}); fell back to BM25 lexical "
+                                 "search."),
                         "results": results}
         finally:
             self._release_index(index)
@@ -813,18 +824,17 @@ class OffAirMCPTools:
                     })
             except ModelNotAvailableError:
                 logger.info("ask_meetings: semantic model unavailable; "
-                            "retrieving by text search")
-                for summary in search_sessions(
+                            "retrieving by BM25 lexical search")
+                for hit in bm25_search(
                         self.output_root, question,
-                        mode="text")[:ASK_RETRIEVAL_TOP_K]:
-                    text = session_transcript_text(summary.path)
-                    pos = text.lower().find(question.lower())
-                    snippet = (" ".join(text[max(0, pos - 140):
-                                             pos + 160].split())
-                               if pos >= 0 else text[:300])
-                    excerpts.append({"session_id": summary.session_id,
-                                     "start": 0.0, "end": 0.0,
-                                     "text": snippet, "score": None})
+                        top_k=ASK_RETRIEVAL_TOP_K):
+                    excerpts.append({
+                        "session_id": hit.session_id,
+                        "start": 0.0, "end": 0.0,
+                        "text": hit.snippet,
+                        "score": (round(float(hit.score), 3)
+                                  if hit.match_type == "bm25"
+                                  else None)})
         finally:
             self._release_index(index)
         if not excerpts:
