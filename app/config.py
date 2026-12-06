@@ -264,6 +264,24 @@ TINYFIX_MODES: tuple[str, ...] = ("balanced", "careful")
 #: must do no harm to correct text first.
 TINYFIX_DEFAULT_MODE: str = "careful"
 
+# --- Silero VAD gate (Dec 6 2026) -------------------------------------------
+# Whole-file transcription is gated by a Silero VAD model
+# (app/transcription/vad.py): only speech regions are fed to
+# faster-whisper, so silence is not transcribed (Whisper
+# hallucinates closings on it). ON by default — measured
+# Dec 6 2026 on the 61.3 s fixture with base: WER identical
+# with and without the gate (7.0%, 14/199 edits), and a 30 s
+# digital-silence file that hallucinated "You" without the
+# gate produced no segments with it (docs/TRANSCRIPTION.md).
+# The ~2.2 MB ONNX model downloads once on first use into
+# ~/.offair/models/silero-vad/ and is hash-verified; while it
+# is absent or cannot be fetched, transcription falls back
+# to the whole file exactly as before. Near-live chunked
+# transcription is not gated. Config-only for now (no
+# Settings checkbox): set "vad_enabled": false in
+# ~/.offair/settings.json to turn the gate off.
+VAD_DEFAULT_ENABLED: bool = True
+
 # --- Semantic search (Nov 8 2026) -------------------------------------------
 # Transcript search modes: "text" (Phase 5 substring search), "semantic"
 # (MiniLM vector search) and "hybrid" (substring hits boosted first +
@@ -486,6 +504,12 @@ class AppConfig:
     # config_from_settings(). Re-enabling in Settings sets the
     # flag and the choice persists.
     tinyfix_enabled_explicit: bool = False
+    # Silero VAD gate before whole-file transcription
+    # (Dec 6 2026): ON by default, measured neutral on the
+    # fixture and removing silence hallucinations. Falls
+    # back to whole-file transcription while the model is
+    # absent. See app/transcription/vad.py.
+    vad_enabled: bool = VAD_DEFAULT_ENABLED
     # Semantic transcript search (Nov 8 2026): default search mode
     # for the Recording Browser ("hybrid" = exact matches first,
     # then meaning; "text" = Phase 5 substring search; "semantic" /
@@ -649,6 +673,7 @@ _SETTINGS_KEYS: tuple[str, ...] = (
     "outlook_link_enabled", "default_source",
     "disk_warning_threshold_bytes", "preroll_enabled", "preroll_seconds",
     "tinyfix_enabled", "tinyfix_mode", "tinyfix_enabled_explicit",
+    "vad_enabled",
 )
 
 
@@ -705,6 +730,7 @@ def settings_to_dict(config: AppConfig) -> dict:
         "tinyfix_enabled": bool(config.tinyfix_enabled),
         "tinyfix_mode": config.tinyfix_mode,
         "tinyfix_enabled_explicit": bool(config.tinyfix_enabled_explicit),
+        "vad_enabled": bool(config.vad_enabled),
     }
 
 
@@ -735,7 +761,8 @@ def config_from_settings(data: dict) -> AppConfig:
                          "transcript_polish_enabled",
                          "enterprise_cleanup_enabled",
                          "whisper_model_explicit", "preroll_enabled",
-                         "tinyfix_enabled", "tinyfix_enabled_explicit"):
+                         "tinyfix_enabled", "tinyfix_enabled_explicit",
+                         "vad_enabled"):
                 kwargs[key] = bool(value)
             elif key == "enterprise_cleanup_timeout_seconds":
                 kwargs[key] = float(value)

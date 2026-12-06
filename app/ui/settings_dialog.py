@@ -680,6 +680,10 @@ class SettingsDialog(QDialog if QT_AVAILABLE else object):  # type: ignore[misc]
             tinyfix_mode=self._config.tinyfix_mode,
             tinyfix_enabled_explicit=(
                 self._config.tinyfix_enabled_explicit),
+            # vad_enabled is config-only for now (settings.json,
+            # no checkbox) — preserve the incoming value so a
+            # plain dialog save never resets it to the default.
+            vad_enabled=self._config.vad_enabled,
         )
         return cfg
 

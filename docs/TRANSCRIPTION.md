@@ -27,6 +27,44 @@ across updates. Settings saved under 1.0.2 with the old default
 picked back then is indistinguishable from that old default, so it
 migrates too; re-pick small in Settings and it sticks.
 
+## Silence gate (Silero VAD)
+
+Whole-file transcription is gated by a small Silero VAD model
+(ONNX, CPU, ~2.2 MB, downloaded once on first use into
+`~/.offair/models/silero-vad/` and verified by size + SHA-256):
+only detected speech regions are fed to faster-whisper, so
+silence is not transcribed — Whisper-class models hallucinate
+closings ("thank you") on it. Speech threshold 0.4, minimum
+speech 160 ms, regions padded by 0.3 s and merged across gaps
+up to 1 s, so real speech is not clipped; segment timestamps
+stay on the original timeline. Near-live chunked transcription
+is not gated and behaves exactly as before.
+
+The gate can only ever skip audio, never break a run: while
+the VAD model is absent or cannot be downloaded (offline,
+hash mismatch), transcription falls back to the whole file
+exactly as before the gate existed — the one exception is
+digital silence (every sample exactly zero), which needs no
+model to rule out and produces no segments. It is on by
+default; there is no Settings checkbox yet — set
+`"vad_enabled": false` in `~/.offair/settings.json` to turn
+it off.
+
+Measured Dec 6, 2026 on this project's fixture
+(`meeting-3speakers.mp3`, 61.3 s, `base` int8, WER against
+the fixture script, lowercased/punctuation-stripped):
+WER 7.0% (14/199 edits) both without and with the gate —
+the fixture is continuous speech, so the gate kept it as one
+region and the transcripts were identical; RTF ~0.15–0.17
+either way (the VAD pass itself took ~0.5 s). A 30 s
+digital-silence file hallucinated the segment "You" without
+the gate and produced no segments with it. The same fixture
+padded with 40 s of inserted silence (101.3 s): WER 8.0%
+(16/199) both ways, RTF 0.22 without the gate vs 0.14 with
+it, and the gated timestamps landed on the original
+timeline. That neutral-or-better evidence is why the gate
+defaults on.
+
 Near-live mode (the "Run near-live (chunked) on session" button
 on the Record view) uses the **configured** model — the same one
 live transcription uses (`base` by default; the Record view says
