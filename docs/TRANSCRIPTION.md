@@ -19,7 +19,10 @@ manually from the Session view's "Transcribe session" button.
 
 Pick the model on the Session view before transcribing. The model
 downloads once on first use (from Hugging Face) into
-`~/.offair/models` and is reused afterwards. The default follows the current build: unless you explicitly pick a
+`~/.offair/models` and is reused afterwards; the cached
+`model.bin` is verified against its publisher-published size
+and SHA-256 before use, and a corrupt cache fails with a guided
+delete-and-retry message instead of transcribing with it. The default follows the current build: unless you explicitly pick a
 model in Settings, an upgrade can move the default (base since
 1.0.3) and you get the new one. A pick you make in Settings is kept
 across updates. Settings saved under 1.0.2 with the old default

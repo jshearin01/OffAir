@@ -91,8 +91,12 @@ default flipped; see
   the `"cleaning"` block as `tinyfix_skipped`.
 - **First-use download.** The model files (~3.5 MB total) are
   downloaded once from public Hugging Face at a pinned revision,
-  verified by sha256, and cached under
-  `~/.offair/models/tinyfix/<revision>/`. The Settings view shows
+  verified by sha256 (plus a markup sniff for proxy block
+  pages), and cached under
+  `~/.offair/models/tinyfix/<revision>/`; downloads are staged
+  through a temp file and only replace the installed copy once
+  verified, so a failed download never overwrites a good copy.
+  The Settings view shows
   download status while it runs. If the download fails (no
   network) or the files fail their hash check, cleanup degrades
   to the deterministic rules alone and records
@@ -105,15 +109,16 @@ default flipped; see
   to the deterministic-only cleanup. An explicit opt-in is
   remembered across upgrades (see the note above).
 
-The Session view's transcript has an **Original / Cleaned** toggle to switch
-the segment list between the verbatim and the cleaned transcript,
-and a **Re-clean transcript** button (next to the toggle) that
+The Session view's transcript has an **Original (as spoken) /
+Cleaned up** toggle to switch the segment list between the
+as-spoken and the cleaned-up transcript, and a **Clean up
+transcript** button (next to the toggle) that
 regenerates the derived artifacts — press it after renaming a
 speaker or editing the names dictionary.
 
 ## The LLM polish layer (optional, OFF by default, local Ollama only)
 
-**Polish with local LLM** (Session view) rewrites the *cleaned*
+**Polish with on-device AI** (Session view) rewrites the *cleaned-up*
 transcript into a separate artifact, `transcript-polished.md`,
 whose header states plainly that it is an AI rewrite of the
 verbatim transcript — never a replacement for it. It reuses the
@@ -137,8 +142,8 @@ the verbatim transcript and writes a third, distinct artifact,
 `transcript-enterprise-clean.txt` (text only: the CLI returns
 unstructured text, so no `transcript-enterprise-clean.json`
 segment file exists). The Original / Cleaned toggle gains this
-third variant, explicitly labeled "Enterprise-cleaned". The
-verbatim transcript and the rule-cleaned artifacts are never
+third variant, explicitly labeled "Cleaned up with cloud AI".
+The as-spoken transcript and the rule-cleaned artifacts are never
 modified, and the three variants are never merged. The variant
 registry lives in `app/transcription/cleanup.py`
 (`TRANSCRIPT_VARIANTS = ("original", "cleaned", "enterprise")`,
@@ -243,8 +248,8 @@ respected.
   parse/format
 - `app/transcription/engine.py` — `initial_prompt` passthrough
 - `app/config.py` — `transcript_polish_enabled` setting
-- `app/ui/main_window.py` — Original/Cleaned toggle, Re-clean and
-  Polish buttons, cleanup hooks in the auto-process chain
+- `app/ui/main_window.py` — Original/Cleaned up toggle, Clean up
+  and Polish buttons, cleanup hooks in the auto-process chain
   (after transcribe, after diarize, at the end of suggest)
 - `app/ui/settings_dialog.py` — names dictionary editor + polish
   checkbox
@@ -266,7 +271,7 @@ respected.
   since the repeat rules were removed — see the decision record
   below.)
 - `tests/test_ui_cleanup.py` (Qt, gui-shots venv) — the
-  Original/Cleaned toggle + Re-clean path, the Polish button's
+  Original/Cleaned up toggle + Clean up path, the Polish button's
   Ollama-down error, the Settings dictionary editor + polish
   checkbox, and the auto-process chain producing the cleaned
   artifact for a new session.

@@ -14,7 +14,10 @@ session folder, and the Session view's transcript shows the labels.
 - **Sherpa — multi-speaker, no token (the default).** Multi-speaker
   diarization via sherpa-onnx (pyannote segmentation ONNX +
   ERes2Net). No Hugging Face account or token; the models (~33 MB)
-  download once on first use from GitHub releases. Use this when
+  download once on first use from GitHub releases, verified
+  against pinned sizes and SHA-256 hashes (plus a markup sniff
+  for proxy block pages) before use, and re-downloaded if a
+  cached copy ever fails verification. Use this when
   several people speak on the call.
 - **Full — pyannote (needs HF token).** Multi-speaker diarization
   via pyannote.audio on CPU. Needs a Hugging Face token and accepted

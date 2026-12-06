@@ -72,7 +72,6 @@ from __future__ import annotations
 
 import hashlib
 import logging
-import os
 import sqlite3
 import unicodedata
 import urllib.error
@@ -83,6 +82,11 @@ from pathlib import Path
 
 import numpy as np
 
+from app.model_artifacts import (
+    ArtifactVerificationError,
+    artifact_is_valid,
+    install_verified,
+)
 from app.storage.sessions import METADATA_FILE, list_sessions
 from app.transcription.engine import Segment
 from app.transcription.exports import load_transcript_json
@@ -102,6 +106,29 @@ SEMANTIC_MODEL_FILES: tuple[str, ...] = (
     "onnx/model_quint8_avx2.onnx",
     "onnx/model.onnx",
 )
+# Pinned (byte size, SHA-256) per downloadable file, keyed by the
+# remote path above plus the vocabulary. The ONNX hashes are
+# publisher-published: Hugging Face serves the LFS SHA-256 for
+# each file (checked 2026-12-06; the quint8 hash matches the
+# copy already cached on this machine byte for byte). The
+# vocabulary is a regular git file on Hugging Face, so no
+# publisher hash exists for it — its hash below is pinned from
+# the known-good download already on this machine (measured
+# 2026-12-06; its 231,508-byte size matches the Hugging Face
+# file listing), NOT publisher-published. Every cached file is
+# verified against its pin (plus a markup sniff) before use;
+# a file that fails is discarded and re-downloaded.
+SEMANTIC_MODEL_SPECS: dict[str, tuple[int, str]] = {
+    "onnx/model_quint8_avx2.onnx": (
+        23046789,
+        "b941bf19f1f1283680f449fa6a7336bb5600bdcd5f84d10ddc5cd72218a0fd21"),
+    "onnx/model.onnx": (
+        90405214,
+        "6fd5d72fe4589f189f8ebc006442dbb529bb7ce38f8082112682524616046452"),
+    "vocab.txt": (
+        231508,
+        "07eced375cec144d27c900241f3e339478dec958f92fddbc551f295c992038a3"),
+}
 SEMANTIC_VOCAB_FILE = "vocab.txt"
 SEMANTIC_MODEL_DIR_NAME = "all-MiniLM-L6-v2"
 SEMANTIC_INDEX_FILE = "search_index.db"
@@ -283,11 +310,17 @@ class MiniLMEmbedder:
     # ------------------------------------------------------------ download ---
     def _download(self, remote_path: str, local_path: Path,
                   progress=None) -> None:
-        """Download one file from the public HF repo (atomic).
+        """Download one file from the public HF repo (staged).
+
+        The download goes to a temp file, is verified there
+        (pinned size + SHA-256 + markup sniff), and only then
+        atomically replaces ``local_path`` — a corrupt,
+        truncated, or block-page download never overwrites a
+        previous good copy.
 
         Raises ModelDownloadError on any failure (offline, 404,
-        timeout) — the caller decides whether to try the next
-        candidate file.
+        timeout, failed verification) — the caller decides
+        whether to try the next candidate file.
         """
         url = (f"https://huggingface.co/{SEMANTIC_MODEL_REPO}"
                f"/resolve/main/{remote_path}")
@@ -318,27 +351,40 @@ class MiniLMEmbedder:
                 f"({exc}). Check the internet connection and retry — "
                 f"the model is only needed once; after that semantic "
                 f"search works fully offline.") from exc
-        if tmp_path.stat().st_size < 1024:
-            tmp_path.unlink(missing_ok=True)
+        expected_bytes, expected_sha256 = SEMANTIC_MODEL_SPECS[remote_path]
+        try:
+            install_verified(tmp_path, local_path,
+                             expected_bytes=expected_bytes,
+                             expected_sha256=expected_sha256)
+        except ArtifactVerificationError as exc:
             raise ModelDownloadError(
-                f"Downloaded {remote_path} looks truncated "
-                f"(< 1 KB) — retry the download.")
-        os.replace(tmp_path, local_path)
+                f"Downloaded {remote_path} failed verification "
+                f"({exc}) — retry the download.") from exc
 
     def ensure_downloaded(self, progress=None) -> Path:
         """Make sure model + vocab exist locally; download if not.
 
-        Returns the model file path. The int8 model is tried
-        first, then the fp32 model.
+        A cached file is used only when it passes verification
+        (pinned size + SHA-256 + markup sniff); a cached file
+        that fails is discarded and re-downloaded. Returns the
+        model file path. The int8 model is tried first, then
+        the fp32 model.
         """
         self.model_dir.mkdir(parents=True, exist_ok=True)
         vocab_path = self.model_dir / SEMANTIC_VOCAB_FILE
-        if not vocab_path.exists():
+        vocab_bytes, vocab_sha256 = SEMANTIC_MODEL_SPECS[SEMANTIC_VOCAB_FILE]
+        if not artifact_is_valid(vocab_path, expected_bytes=vocab_bytes,
+                                 expected_sha256=vocab_sha256):
+            vocab_path.unlink(missing_ok=True)
             self._download(SEMANTIC_VOCAB_FILE, vocab_path, progress)
         for candidate in SEMANTIC_MODEL_FILES:
             local = self.model_dir / Path(candidate).name
-            if local.exists() and local.stat().st_size > 1024 * 1024:
+            expected_bytes, expected_sha256 = \
+                SEMANTIC_MODEL_SPECS[candidate]
+            if artifact_is_valid(local, expected_bytes=expected_bytes,
+                                 expected_sha256=expected_sha256):
                 return local
+            local.unlink(missing_ok=True)
         errors: list[str] = []
         for candidate in SEMANTIC_MODEL_FILES:
             local = self.model_dir / Path(candidate).name

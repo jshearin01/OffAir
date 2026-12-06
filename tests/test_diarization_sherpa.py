@@ -24,13 +24,10 @@ from app.config import (
 )
 from app.diarization import DIARIZATION_MODES
 from app.diarization.sherpa import (
-    EMBEDDING_MODEL_BYTES,
     EMBEDDING_MODEL_FILE,
     MODE_LABEL,
-    SEGMENTATION_MODEL_BYTES,
     SEGMENTATION_MODEL_FILE,
     SEGMENTATION_TARBALL,
-    SEGMENTATION_TARBALL_BYTES,
     SherpaDiarizationResult,
     SherpaDiarizer,
     SherpaModelError,
@@ -267,17 +264,31 @@ def test_sherpa_importable_probe_is_bool():
     assert sherpa_importable() is False or sherpa_importable() is True
 
 
-def test_ensure_models_reuses_files_at_expected_size(tmp_path):
-    # Pre-place both models at exactly the expected sizes (sparse
-    # files — no real download, no network).
+def test_ensure_models_reuses_files_at_expected_size(monkeypatch, tmp_path):
+    # Pre-place both models as small files matching patched
+    # size+hash pins (production pins are the real 6/26 MB
+    # hashes — patching the constants exercises the same
+    # verification path without real downloads or network).
+    import hashlib
+
+    import app.diarization.sherpa as _sherpa_mod
+
+    seg_bytes = b"fake-segmentation-model"
+    emb_bytes = b"fake-embedding-model"
+    monkeypatch.setattr(_sherpa_mod, "SEGMENTATION_MODEL_BYTES",
+                        len(seg_bytes))
+    monkeypatch.setattr(_sherpa_mod, "SEGMENTATION_MODEL_SHA256",
+                        hashlib.sha256(seg_bytes).hexdigest())
+    monkeypatch.setattr(_sherpa_mod, "EMBEDDING_MODEL_BYTES",
+                        len(emb_bytes))
+    monkeypatch.setattr(_sherpa_mod, "EMBEDDING_MODEL_SHA256",
+                        hashlib.sha256(emb_bytes).hexdigest())
     seg_dir = tmp_path / "sherpa-onnx-pyannote-segmentation-3-0"
     seg_dir.mkdir()
     seg = seg_dir / SEGMENTATION_MODEL_FILE
     emb = tmp_path / EMBEDDING_MODEL_FILE
-    with open(seg, "wb") as f:
-        f.truncate(SEGMENTATION_MODEL_BYTES)
-    with open(emb, "wb") as f:
-        f.truncate(EMBEDDING_MODEL_BYTES)
+    seg.write_bytes(seg_bytes)
+    emb.write_bytes(emb_bytes)
     found_seg, found_emb = ensure_sherpa_models(model_dir=tmp_path)
     assert found_seg == seg and found_emb == emb
 

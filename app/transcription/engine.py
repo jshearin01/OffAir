@@ -30,6 +30,10 @@ from app.config import (
     WHISPER_DEVICE,
     WHISPER_MODELS,
 )
+from app.model_artifacts import (
+    ArtifactVerificationError,
+    verify_artifact,
+)
 from app.storage.sessions import COMBINED_FILE, MIC_FILE
 
 logger = logging.getLogger("offair.transcription")
@@ -113,6 +117,131 @@ def audio_duration_seconds(path: str | Path) -> float | None:
         return None
 
 
+# Pinned (byte size, SHA-256) for each faster-whisper model's
+# ``model.bin``. Publisher-published: Hugging Face serves the LFS
+# SHA-256 for each file (checked 2026-12-06 via the Hub API's
+# file metadata for Systran/faster-whisper-{tiny,base,small,
+# medium}). Only ``model.bin`` has a publisher hash — the other
+# files in each repo (config.json, tokenizer.json,
+# vocabulary.txt) are regular git files with no LFS hash, so
+# they are not pinned here. The download itself is managed by
+# faster-whisper via huggingface_hub (OffAir performs no
+# download of its own and adds no dependency for this); the
+# verification below checks the cached copy before it is
+# trusted, the same way the sherpa and MiniLM caches are
+# checked. A hash mismatch means the cached copy is corrupt or
+# the publisher rotated the file — the guided error tells the
+# user to delete the cache folder and retry.
+WHISPER_MODEL_BIN_SPECS: dict[str, tuple[int, str]] = {
+    "tiny": (75538270,
+             "dcb76c6586fc06cbdac6dd21f14cfd129cc4cdd9dce19bf4ffa62e59cbe6e6d1"),
+    "base": (145217532,
+             "d01c3014881c9c6f3133c182f3d2887eb6ca1c789a7538c5c007196857a0a6a9"),
+    "small": (483546902,
+              "3e305921506d8872816023e4c273e75d2419fb89b24da97b4fe7bce14170d671"),
+    "medium": (1527906378,
+               "9b45e1009dcc4ab601eff815b61d80e60ce3fd8c74c1a14f4a282258286b51ae"),
+}
+
+
+def _hub_cache_roots(
+        download_root: str | Path | None = None) -> list[Path]:
+    """Cache roots faster-whisper (via the Hugging Face hub) uses.
+
+    An explicit ``download_root`` is the only root checked;
+    otherwise the hub cache is resolved the way the hub library
+    does: ``HF_HUB_CACHE`` (or its alias
+    ``HUGGINGFACE_HUB_CACHE``), then ``HF_HOME/hub``, then
+    ``XDG_CACHE_HOME/huggingface/hub``, then
+    ``~/.cache/huggingface/hub``.
+    """
+    if download_root:
+        return [Path(download_root)]
+    roots: list[Path] = []
+    hub_cache = (os.environ.get("HF_HUB_CACHE")
+                 or os.environ.get("HUGGINGFACE_HUB_CACHE"))
+    if hub_cache:
+        roots.append(Path(hub_cache))
+    hf_home = os.environ.get("HF_HOME")
+    if hf_home:
+        roots.append(Path(hf_home) / "hub")
+    xdg_cache = os.environ.get("XDG_CACHE_HOME")
+    if xdg_cache:
+        roots.append(Path(xdg_cache) / "huggingface" / "hub")
+    roots.append(Path.home() / ".cache" / "huggingface" / "hub")
+    return roots
+
+
+def _cached_model_bin_paths(
+        model_size: str,
+        download_root: str | Path | None = None) -> list[Path]:
+    """Every cached ``model.bin`` for ``model_size`` in hub layout.
+
+    Returns [] when nothing is cached. May raise OSError on an
+    unreadable cache — callers that must never fail a run use
+    :func:`whisper_model_cached` / :func:`verify_cached_whisper_model`
+    instead, which fail open.
+    """
+    name = f"models--Systran--faster-whisper-{model_size}"
+    found: list[Path] = []
+    seen: set[Path] = set()
+    for root in _hub_cache_roots(download_root):
+        if root in seen:
+            continue
+        seen.add(root)
+        snapshots = root / name / "snapshots"
+        if not snapshots.is_dir():
+            continue
+        for rev in snapshots.iterdir():
+            model_bin = rev / "model.bin"
+            if rev.is_dir() and model_bin.is_file():
+                found.append(model_bin)
+    return found
+
+
+def verify_cached_whisper_model(
+        model_size: str,
+        download_root: str | Path | None = None) -> None:
+    """Verify the cached faster-whisper ``model.bin`` before use.
+
+    Raises RuntimeError with a guided message when the one
+    cached copy fails verification (wrong size/hash, or a
+    markup payload). Fails open — returns silently — when
+    there is no cached copy, the size has no pin, the cache
+    holds more than one snapshot (which revision
+    faster-whisper will use cannot be told without the hub
+    library, so no single file can be blamed), or the cache
+    cannot be read: a cache check must never break a run that
+    would otherwise work. Callers verify after the model is
+    constructed (construction is what downloads a missing
+    model) and before anything is transcribed.
+    """
+    spec = WHISPER_MODEL_BIN_SPECS.get(model_size)
+    if spec is None:
+        return
+    try:
+        candidates = _cached_model_bin_paths(model_size, download_root)
+    except Exception:  # noqa: BLE001 — a cache check never fails a run
+        logger.warning("Could not inspect the Whisper model cache; "
+                       "skipping model.bin verification.")
+        return
+    if len(candidates) != 1:
+        return
+    expected_bytes, expected_sha256 = spec
+    model_bin = candidates[0]
+    try:
+        verify_artifact(model_bin, expected_bytes=expected_bytes,
+                        expected_sha256=expected_sha256)
+    except ArtifactVerificationError as exc:
+        raise RuntimeError(
+            f"The cached faster-whisper {model_size!r} model failed "
+            f"verification: {exc}. The cached copy may be corrupt "
+            f"— delete the model cache folder "
+            f"({model_bin.parent.parent.parent}) and retry; the "
+            f"model will be re-downloaded.") from exc
+    except OSError as exc:
+        logger.warning("Could not read cached Whisper model %s (%s); "
+                       "skipping verification.", model_bin, exc)
 def whisper_model_cached(model_size: str,
                          download_root: str | Path | None = None) -> bool:
     """True when a faster-whisper model is already downloaded.
@@ -124,48 +253,15 @@ def whisper_model_cached(model_size: str,
     metadata) is not a downloaded model. ``download_root`` (when
     given) is the cache faster-whisper will use, so it is the only
     root checked; otherwise the hub cache is resolved the way the
-    hub library does: ``HF_HUB_CACHE`` (or its alias
-    ``HUGGINGFACE_HUB_CACHE``), then ``HF_HOME/hub``, then
-    ``XDG_CACHE_HOME/huggingface/hub``, then
-    ``~/.cache/huggingface/hub``. Any error means "not cached" —
-    the caller then shows the download status and the model
-    construction downloads it, exactly as before. Never raises,
-    never touches the network.
+    hub library does (see :func:`_hub_cache_roots`). Any error
+    means "not cached" — the caller then shows the download
+    status and the model construction downloads it, exactly as
+    before. Never raises, never touches the network.
     """
-    name = f"models--Systran--faster-whisper-{model_size}"
-    # An explicit download_root is the cache faster-whisper will
-    # use, so it is the only root checked; otherwise resolve the
-    # hub cache from the environment (see docstring).
-    if download_root:
-        roots = [Path(download_root)]
-    else:
-        roots = []
-        hub_cache = (os.environ.get("HF_HUB_CACHE")
-                     or os.environ.get("HUGGINGFACE_HUB_CACHE"))
-        if hub_cache:
-            roots.append(Path(hub_cache))
-        hf_home = os.environ.get("HF_HOME")
-        if hf_home:
-            roots.append(Path(hf_home) / "hub")
-        xdg_cache = os.environ.get("XDG_CACHE_HOME")
-        if xdg_cache:
-            roots.append(Path(xdg_cache) / "huggingface" / "hub")
-        roots.append(Path.home() / ".cache" / "huggingface" / "hub")
-    seen: set[Path] = set()
     try:
-        for root in roots:
-            if root in seen:
-                continue
-            seen.add(root)
-            snapshots = root / name / "snapshots"
-            if not snapshots.is_dir():
-                continue
-            for rev in snapshots.iterdir():
-                if rev.is_dir() and (rev / "model.bin").is_file():
-                    return True
+        return bool(_cached_model_bin_paths(model_size, download_root))
     except Exception:  # noqa: BLE001 — a cache check never fails a run
         return False
-    return False
 
 
 class TranscriptionEngine:
@@ -207,10 +303,14 @@ class TranscriptionEngine:
             ) from exc
         logger.info("Loading Whisper model %r (cpu, %s) …",
                     self.model_size, self.compute_type)
-        self._model = WhisperModel(
+        model = WhisperModel(
             self.model_size, device="cpu",
             compute_type=self.compute_type,
             download_root=self.download_root)
+        # Construction downloads a missing model; verify the
+        # cached copy before anything is transcribed with it.
+        verify_cached_whisper_model(self.model_size, self.download_root)
+        self._model = model
         return self._model
 
     def unload(self) -> None:
