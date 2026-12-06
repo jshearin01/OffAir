@@ -40,7 +40,41 @@ While a recording runs, the transcript already grows in the
 Near-live pane in 25-second windows using the **configured**
 model (`base` by default — a 25 s chunk takes ~3.4 s at its
 measured RTF of 0.135, comfortably real-time), with provisional
-You/Remote labels from the two tracks. After every chunk the
+You/Remote labels from the two tracks.
+
+Pause-aware chunking (Dec 2026, **off by default** — Settings:
+"Pause-aware near-live chunking", or `nearlive_pause_chunking`
+in settings.json) instead cuts windows at pauses: 3 s min /
+6 s target / 14 s max with a 2 s overlap. A cut prefers the
+first pause or >=160 ms valley at least 10 dB below the active
+level at/after the target, an early >=600 ms pause may cut
+after the min, and with no qualifying break by the max the cut
+falls back to the quietest boundary within +/-2 s of the
+target, then a hard cut at the target. Live, a window is only
+transcribed once its cut is settled (break observed, or the
+max fully available), so windows do not depend on poll timing.
+Overlap duplicates are removed by exact matching, by dropping
+segments fully inside the previous window, and by trimming
+opening words that repeat the already-emitted tail. When the
+setting is on, the fixed chunk-length setting is ignored.
+It is off by default because the fixture A/B was mixed
+(61.3 s 3-speaker fixture, base model; silence-padded variant
+= +5 s head / +2 s mid / +5 s tail; WER vs the script,
+seam = inserted/deleted words within 2 s of a cut):
+
+| Mode | Fixture WER | Seam ins/del | Median window | RTF (this VM) |
+|------|-------------|--------------|---------------|---------------|
+| Fixed 25 s | 9.1% | 5/0 | 25.0 s | 0.22 |
+| Pause-aware | 8.6% | 1/2 | 6.9 s | 0.52 |
+| Fixed 25 s (padded) | 6.6% | 0/1 | 25.0 s | 0.15 |
+| Pause-aware (padded) | 7.1% | 2/3 | 6.3 s | 0.55 |
+
+Latency improves ~4x and fixture WER/seam insertions improve,
+but padded WER/seams are slightly worse and CPU cost roughly
+triples (Whisper pads every chunk, so 12-15 short chunks cost
+far more than 3 long ones; RTF stayed under 1 even on the
+1.5-CPU test VM). Enable it if live latency matters more than
+CPU headroom during the call. After every chunk the
 progress is saved to `transcript-live.json` in the session folder
 (same shape as `transcript.json`, plus `"live": true`,
 `chunks_done`, and `watermark_seconds`), so a crash loses at most
@@ -49,7 +83,7 @@ transcription too; it resumes with the recording.
 
 When you stop, only the tail — the audio after the last completed
 window — is transcribed, then merged with the live chunks (the
-0.5 s overlaps are de-duplicated) into the canonical
+overlaps are de-duplicated) into the canonical
 `transcript.json` / `.txt` / `.srt`, and `transcript-live.json`
 is deleted. The tail pass runs in the background (the UI stays
 responsive, with progress and a Cancel button): when live

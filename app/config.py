@@ -203,6 +203,13 @@ EMBEDDING_DEFAULT_BACKEND: str = "auto"
 NEARLIVE_CHUNK_SECONDS: float = 25.0
 NEARLIVE_CHUNK_OVERLAP_SECONDS: float = 0.5
 NEARLIVE_DEFAULT_MODEL: str = "tiny"
+# Pause-aware near-live chunking (Dec 2026): cut live windows at
+# pauses/quiet valleys (3 s min / 6 s target / 14 s max, 2 s
+# overlap) instead of fixed 25 s windows, so the live transcript
+# trails the call by seconds rather than ~25 s. When on,
+# nearlive_chunk_seconds is ignored. Default set from the fixture
+# A/B recorded in docs/TRANSCRIPTION.md.
+NEARLIVE_PAUSE_CHUNKING_DEFAULT: bool = False
 
 # --- Settings persistence (PRD Phase 5) --------------------------------------
 # Settings are stored as JSON in ~/.offair/settings.json (the user
@@ -447,6 +454,7 @@ class AppConfig:
     # Near-live (Phase 4): enabled flag + chunk length (5–60 s).
     near_live_enabled: bool = False
     nearlive_chunk_seconds: float = NEARLIVE_CHUNK_SECONDS
+    nearlive_pause_chunking: bool = NEARLIVE_PAUSE_CHUNKING_DEFAULT
     # UI theme: "light" (default — the clean, airy consumer look)
     # or "dark" (equally finished alternative).
     theme: str = DEFAULT_THEME
@@ -638,7 +646,7 @@ _SETTINGS_KEYS: tuple[str, ...] = (
     "sherpa_clustering_threshold",
     "embedding_backend",
     "hf_token_configured", "near_live_enabled",
-    "nearlive_chunk_seconds", "theme",
+    "nearlive_chunk_seconds", "nearlive_pause_chunking", "theme",
     "ollama_enabled", "ollama_model", "ollama_base_url",
     "transcript_polish_enabled",
     "enterprise_cleanup_enabled", "enterprise_cleanup_timeout_seconds",
@@ -674,6 +682,7 @@ def settings_to_dict(config: AppConfig) -> dict:
         "hf_token_configured": bool(config.hf_token_configured),
         "near_live_enabled": bool(config.near_live_enabled),
         "nearlive_chunk_seconds": float(config.nearlive_chunk_seconds),
+        "nearlive_pause_chunking": bool(config.nearlive_pause_chunking),
         "theme": config.theme,
         "ollama_enabled": bool(config.ollama_enabled),
         "ollama_model": config.ollama_model,
@@ -730,6 +739,7 @@ def config_from_settings(data: dict) -> AppConfig:
             elif key == "sherpa_clustering_threshold":
                 kwargs[key] = float(value)
             elif key in ("hf_token_configured", "near_live_enabled",
+                         "nearlive_pause_chunking",
                          "ollama_enabled", "auto_process_recordings",
                          "auto_detect_teams", "outlook_link_enabled",
                          "transcript_polish_enabled",
