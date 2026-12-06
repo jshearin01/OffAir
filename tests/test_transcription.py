@@ -57,9 +57,16 @@ def test_unknown_model_rejected():
         TranscriptionEngine(model_size="huge")
 
 
-def test_gpu_device_rejected():
-    with pytest.raises(ValueError, match="CPU-only"):
-        TranscriptionEngine(model_size="tiny", device="cuda")
+def test_unknown_device_rejected():
+    with pytest.raises(ValueError, match="device must be"):
+        TranscriptionEngine(model_size="tiny", device="tpu")
+
+
+def test_cuda_device_pin_accepted():
+    # Pinning CUDA is allowed since the GPU round (Dec 6 2026);
+    # construction alone loads nothing.
+    eng = TranscriptionEngine(model_size="tiny", device="cuda")
+    assert eng.device == "cuda"
 
 
 def test_missing_audio_file_raises(tmp_path):

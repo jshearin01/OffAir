@@ -330,11 +330,13 @@ if QT_AVAILABLE:
             self.session_dir = session_dir
             self.model_size = model_size
             self.is_cancelled = is_cancelled
+            self.use_gpu = True  # set from config after construction
 
         def run(self) -> None:
             engine = None
             try:
-                engine = TranscriptionEngine(model_size=self.model_size)
+                engine = TranscriptionEngine(
+                    model_size=self.model_size, use_gpu=self.use_gpu)
 
                 def on_progress(frac: float, elapsed: float,
                                 remaining: float | None) -> None:
@@ -526,6 +528,7 @@ if QT_AVAILABLE:
             self.sherpa_model_dir = sherpa_model_dir
             self.sherpa_expected_speakers = sherpa_expected_speakers
             self.sherpa_clustering_threshold = sherpa_clustering_threshold
+            self.use_gpu = True  # set from config after construction
 
         def run(self) -> None:
             try:
@@ -541,6 +544,7 @@ if QT_AVAILABLE:
                     sherpa_expected_speakers=self.sherpa_expected_speakers,
                     sherpa_clustering_threshold=(
                         self.sherpa_clustering_threshold),
+                    use_gpu=self.use_gpu,
                     progress_callback=on_progress)
             except Exception as exc:  # noqa: BLE001 — surfaced to the UI
                 logger.exception("Diarization failed")
@@ -587,6 +591,7 @@ if QT_AVAILABLE:
             self.db_path = db_path
             self.embedding_backend = embedding_backend
             self.auto_identify = auto_identify
+            self.use_gpu = True  # set from config after construction
             self.suggestions: list = []
             self.auto_result: dict | None = None
 
@@ -595,7 +600,8 @@ if QT_AVAILABLE:
                 from app.speakers.embeddings import get_extractor
                 db = SpeakerDatabase(self.db_path)
                 try:
-                    extractor = get_extractor(self.embedding_backend)
+                    extractor = get_extractor(
+                        self.embedding_backend, use_gpu=self.use_gpu)
                     self.suggestions = suggest_for_session(
                         self.session_dir, db, extractor=extractor)
                     write_suggestions(self.session_dir, self.suggestions)
@@ -671,6 +677,7 @@ if QT_AVAILABLE:
             self.session_dir = session_dir
             self.model_size = model_size
             self.pause_chunking = pause_chunking
+            self.use_gpu = True  # set from config after construction
             self.segments: list = []
 
         def run(self) -> None:
@@ -694,7 +701,8 @@ if QT_AVAILABLE:
 
                 chunker = ChunkedTranscriber(
                     model=self.model_size, on_chunk=on_chunk,
-                    pause_chunking=self.pause_chunking)
+                    pause_chunking=self.pause_chunking,
+                    use_gpu=self.use_gpu)
                 chunks = chunker.process_file(
                     audio,
                     mic_path=self.session_dir / "mic.wav",
@@ -4452,7 +4460,7 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         self.transcribe_progress.setVisible(True)
         self.transcribe_progress.setValue(0)
         self.transcribe_label.setText(
-            f"Transcribing with Whisper {model_size} (CPU, int8)… "
+            f"Transcribing with Whisper {model_size}… "
             "first run downloads the model.")
         self._update_buttons()
         self._transcribe_thread = QThread(self)
@@ -4463,6 +4471,7 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         # signature keep working; the real worker reads this in run().
         self._transcribe_worker.is_cancelled = (
             self._transcribe_cancel_event.is_set)
+        self._transcribe_worker.use_gpu = self.config.use_gpu
         self._transcribe_worker.moveToThread(self._transcribe_thread)
         self._transcribe_thread.started.connect(self._transcribe_worker.run)
         self._transcribe_worker.progress.connect(
@@ -4628,6 +4637,7 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
             sherpa_expected_speakers=self.config.sherpa_expected_speakers,
             sherpa_clustering_threshold=(
                 self.config.sherpa_clustering_threshold))
+        self._diarize_worker.use_gpu = self.config.use_gpu
         self._diarize_worker.moveToThread(self._diarize_thread)
         self._diarize_thread.started.connect(self._diarize_worker.run)
         self._diarize_worker.progress.connect(self._on_diarize_progress)
@@ -5081,7 +5091,8 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
             "Searching by meaning — first use takes a moment…")
         try:
             index = SemanticSearchIndex(
-                root, model_dir=self.config.semantic_model_dir)
+                root, model_dir=self.config.semantic_model_dir,
+                use_gpu=self.config.use_gpu)
             if mode == "hybrid":
                 hits = hybrid_search(root, query, index=index)
             else:
@@ -6173,7 +6184,8 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
                 self.session_dir,
                 tinyfix_enabled=self.config.tinyfix_enabled,
                 tinyfix_mode=self.config.tinyfix_mode,
-                tinyfix_status_callback=_tinyfix_status)
+                tinyfix_status_callback=_tinyfix_status,
+                use_gpu=self.config.use_gpu)
         except FileNotFoundError:
             return None
         except Exception:  # noqa: BLE001 — cleanup is best-effort
@@ -7173,6 +7185,7 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
             self.session_dir, self._speakers_db_path(),
             embedding_backend=self.config.embedding_backend,
             auto_identify=auto_identify)
+        self._suggest_worker.use_gpu = self.config.use_gpu
         self._suggest_worker.moveToThread(self._suggest_thread)
         self._suggest_thread.started.connect(self._suggest_worker.run)
         self._suggest_worker.finished.connect(self._on_suggest_finished)
@@ -7290,7 +7303,9 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
                 # confirmed sample lands under that backend.
                 confirm_session_suggestion(
                     self.session_dir, db, suggestion,
-                    extractor=get_extractor(self.config.embedding_backend))
+                    extractor=get_extractor(
+                        self.config.embedding_backend,
+                        use_gpu=self.config.use_gpu))
             finally:
                 db.close()
         except Exception as exc:  # noqa: BLE001 — surfaced to the user
@@ -7320,7 +7335,9 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
             try:
                 correct_session_suggestion(
                     self.session_dir, db, suggestion, correct_name,
-                    extractor=get_extractor(self.config.embedding_backend))
+                    extractor=get_extractor(
+                        self.config.embedding_backend,
+                        use_gpu=self.config.use_gpu))
             finally:
                 db.close()
         except Exception as exc:  # noqa: BLE001 — surfaced to the user
@@ -7397,7 +7414,8 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
             return
         self._live_chunker = ChunkedTranscriber(
             model=self._configured_model(), engine=self._live_engine,
-            pause_chunking=self.config.nearlive_pause_chunking)
+            pause_chunking=self.config.nearlive_pause_chunking,
+            use_gpu=self.config.use_gpu)
         self._live_busy = False
         self._live_failed = False
         self._live_abandoned = False
@@ -7694,7 +7712,8 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
                     model=live_state.get("model")
                     or self._configured_model(),
                     engine=self._live_engine,
-                    pause_chunking=self.config.nearlive_pause_chunking)
+                    pause_chunking=self.config.nearlive_pause_chunking,
+                    use_gpu=self.config.use_gpu)
                 chunker.restore_live_state(
                     segments=live_state["segments"],
                     chunks_done=live_state["chunks_done"],
@@ -7856,6 +7875,7 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         self._nearlive_worker = _NearLiveWorker(
             self.session_dir, model,
             pause_chunking=self.config.nearlive_pause_chunking)
+        self._nearlive_worker.use_gpu = self.config.use_gpu
         self._nearlive_worker.moveToThread(self._nearlive_thread)
         self._nearlive_thread.started.connect(self._nearlive_worker.run)
         self._nearlive_worker.progress.connect(

@@ -1,8 +1,11 @@
 """OffAir Phase 1 configuration — defaults and paths.
 
-CPU-only, Windows 10/11, Python 3.10+. No CUDA / GPU anywhere in this
-project. All values here are overridable; nothing is hard-coded in the
-capture or UI code.
+CPU-first, Windows 10/11, Python 3.10+. Everything runs on the CPU
+with the standard install; a graphics card is used only when the
+``use_gpu`` setting is on (the default) and an optional GPU provider
+package is installed — see app/compute.py and docs/GPU.md. All
+values here are overridable; nothing is hard-coded in the capture
+or UI code.
 """
 from __future__ import annotations
 
@@ -58,6 +61,16 @@ WHISPER_DEFAULT_MODEL: str = "base"
 PAST_WHISPER_DEFAULTS: tuple[str, ...] = ("small",)
 WHISPER_DEVICE: str = "cpu"
 WHISPER_COMPUTE_TYPE: str = "int8"
+
+# --- Graphics card (GPU) acceleration (Dec 6 2026) ---------------------------
+# "Use graphics card when available": ON by default, but only ever
+# an acceleration — with the standard (CPU-only) install, or on a
+# machine with no usable GPU provider, every model runs on the CPU
+# exactly as before. Turning it off pins everything to the CPU.
+# Provider selection, detection and fallback logging live in
+# app/compute.py; optional provider packages are documented in
+# docs/GPU.md. No GPU package is a hard dependency.
+USE_GPU_DEFAULT: bool = True
 
 # Per-model notes. "speed" is relative on the same CPU (tiny = fastest).
 # "params" / "size_mb" are the published Whisper figures.
@@ -416,7 +429,12 @@ class AppConfig:
     # wins over detection (the only way to name a source no
     # process identifies, e.g. a Claude Code session).
     default_source: str | None = None
-    # Transcription (Phase 2): faster-whisper model, CPU/int8 only.
+    # Graphics card (Dec 6 2026): use it when an optional GPU
+    # provider package is installed; CPU otherwise, always.
+    # See USE_GPU_DEFAULT above and app/compute.py.
+    use_gpu: bool = USE_GPU_DEFAULT
+    # Transcription (Phase 2): faster-whisper model (CPU/int8 by
+    # default; CUDA when use_gpu and an NVIDIA GPU is present).
     whisper_model: str = WHISPER_DEFAULT_MODEL
     # Whether the user explicitly picked whisper_model in Settings
     # (Nov 20 2026, Item 8). The model default must NOT carry over
@@ -657,6 +675,7 @@ _SETTINGS_KEYS: tuple[str, ...] = (
     "outlook_link_enabled", "default_source",
     "disk_warning_threshold_bytes", "preroll_enabled", "preroll_seconds",
     "tinyfix_enabled", "tinyfix_mode", "tinyfix_enabled_explicit",
+    "use_gpu",
 )
 
 
@@ -714,6 +733,7 @@ def settings_to_dict(config: AppConfig) -> dict:
         "tinyfix_enabled": bool(config.tinyfix_enabled),
         "tinyfix_mode": config.tinyfix_mode,
         "tinyfix_enabled_explicit": bool(config.tinyfix_enabled_explicit),
+        "use_gpu": bool(config.use_gpu),
     }
 
 
@@ -745,7 +765,8 @@ def config_from_settings(data: dict) -> AppConfig:
                          "transcript_polish_enabled",
                          "enterprise_cleanup_enabled",
                          "whisper_model_explicit", "preroll_enabled",
-                         "tinyfix_enabled", "tinyfix_enabled_explicit"):
+                         "tinyfix_enabled", "tinyfix_enabled_explicit",
+                         "use_gpu"):
                 kwargs[key] = bool(value)
             elif key == "enterprise_cleanup_timeout_seconds":
                 kwargs[key] = float(value)

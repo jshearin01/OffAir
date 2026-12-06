@@ -245,7 +245,7 @@ class SettingsDialog(QDialog if QT_AVAILABLE else object):  # type: ignore[misc]
         # --- Transcription ---
         transcription_group, transcription = _section("Transcription")
         layout.addWidget(transcription_group)
-        transcription.addWidget(_field_label("Transcription model (CPU, int8):"))
+        transcription.addWidget(_field_label("Transcription model:"))
         self.model_combo = QComboBox()
         for name, info in WHISPER_MODELS.items():
             # The current build's default is marked, so the user
@@ -277,6 +277,20 @@ class SettingsDialog(QDialog if QT_AVAILABLE else object):  # type: ignore[misc]
         self._refresh_model_hint()
         transcription.addWidget(self.model_hint)
 
+        self.use_gpu_check = QCheckBox(
+            "Use graphics card when available")
+        self.use_gpu_check.setChecked(cfg.use_gpu)
+        self.use_gpu_check.setToolTip(
+            "Speeds up transcription and speaker labelling when a "
+            "graphics-card package is installed (see the GPU "
+            "guide). With the standard install everything runs on "
+            "the processor, exactly as before.")
+        transcription.addWidget(self.use_gpu_check)
+        transcription.addWidget(_hint(
+            "On by default. It only takes effect when an optional "
+            "graphics-card package is installed; otherwise OffAir "
+            "uses the processor and says so in the log. Turn it "
+            "off to always use the processor."))
         self.nearlive_check = QCheckBox(
             "Near-live chunked transcription enabled")
         self.nearlive_check.setChecked(cfg.near_live_enabled)
@@ -310,7 +324,7 @@ class SettingsDialog(QDialog if QT_AVAILABLE else object):  # type: ignore[misc]
         # folder, expected-speaker hint (0 = auto, threshold
         # clustering discovers the count) and the clustering
         # threshold for auto mode. Defaults come from app.config.
-        sherpa_group = QGroupBox("Sherpa diarization (no token, CPU)")
+        sherpa_group = QGroupBox("Sherpa diarization (no token)")
         sherpa_layout = QFormLayout(sherpa_group)
         self.sherpa_model_dir_edit = QLineEdit(
             str(cfg.sherpa_model_dir) if cfg.sherpa_model_dir is not None
@@ -642,6 +656,7 @@ class SettingsDialog(QDialog if QT_AVAILABLE else object):  # type: ignore[misc]
             # Touched save: the picked model, explicit True.
             whisper_model_explicit=(
                 self._model_explicit or self._model_touched),
+            use_gpu=self.use_gpu_check.isChecked(),
             diarization_mode=self.diarize_combo.currentData()
             or DIARIZATION_DEFAULT_MODE,
             sherpa_model_dir=(

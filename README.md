@@ -716,6 +716,11 @@ Default output folder: `~/OffAir/recordings`
 ## Settings
 
 Click **Settings** to change the output folder, Whisper model,
+"Use graphics card when available" (on by default; it only takes
+effect when an optional GPU provider package is installed — with
+the standard install everything runs on the processor exactly as
+before, and the log names the provider that actually ran; see
+[docs/GPU.md](docs/GPU.md)),
 diarization mode (including sherpa's expected-speaker hint and
 clustering threshold), embedding backend, system-audio capture mode
 (Windows: Auto / Teams only / System-wide loopback), the default
