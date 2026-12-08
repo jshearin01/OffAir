@@ -133,8 +133,8 @@ def test_status_text_human_status_per_state(tmp_path):
         '{"version": 1, "suggestions": []}', encoding="utf-8")
     (full / "transcript-llm.md").write_text("# x\n", encoding="utf-8")
     assert summarize_session(full).status_text == (
-        "Recorded · Transcribed · Diarized · Speakers identified · "
-        "LLM export ready")
+        "Recorded · Transcribed · Speakers labelled · "
+        "Speakers identified · LLM export ready")
     # The browser row carries the display name + date on its first
     # line and the duration / speakers / source on its second.
     line = format_session_line(summarize_session(full))

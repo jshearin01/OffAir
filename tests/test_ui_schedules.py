@@ -153,7 +153,7 @@ def test_add_and_cancel_flow(qapp, tmp_path, monkeypatch):
         win._on_schedule_cancel()
         schedules = load_schedules(tmp_path / "schedules.json")
         assert schedules[0].status == "cancelled"
-        assert "cancelled" in _row_texts(win)[0]
+        assert _row_texts(win)[0].startswith("Cancelled · ")
         assert win.schedule_cancel_btn.isEnabled() is False
     finally:
         win.close()
@@ -242,7 +242,7 @@ def test_cancel_keeps_record_delete_removes_it(
         schedules = load_schedules(tmp_path / "schedules.json")
         assert len(schedules) == 1
         assert schedules[0].status == "cancelled"
-        assert "cancelled" in _row_texts(win)[0]
+        assert _row_texts(win)[0].startswith("Cancelled · ")
         assert win.schedule_cancel_btn.isEnabled() is False
         assert win.schedule_delete_btn.isEnabled() is True
         _answer_delete(monkeypatch, QMessageBox.StandardButton.Yes)
@@ -349,7 +349,7 @@ def test_past_due_schedule_expires_on_startup(
     win = _make_window(qapp, tmp_path, monkeypatch)
     try:
         assert load_schedules(store)[0].status == "expired"
-        assert "expired" in _row_texts(win)[0]
+        assert _row_texts(win)[0].startswith("Missed · ")
     finally:
         win.close()
 

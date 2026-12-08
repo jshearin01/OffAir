@@ -1,10 +1,21 @@
-"""Transcription engine — faster-whisper on CPU with int8 quantization.
+"""Transcription engine — faster-whisper, CPU/int8 by default.
 
-PRD Phase 2. CPU-only by construction: ``device`` is forced to ``"cpu"``
-and ``compute_type`` defaults to ``"int8"``; any attempt to request a GPU
-device raises :class:`ValueError`. Model loading is lazy (nothing is
+PRD Phase 2. CPU-first: with no NVIDIA GPU (or ``use_gpu`` off) the
+model loads on ``"cpu"`` with ``"int8"`` exactly as before; when
+CTranslate2 sees a CUDA device and ``use_gpu`` is on, it loads on
+the graphics card instead and falls back to CPU — loudly, in the
+log — if that fails (see app/compute.py). Model loading is lazy
+(nothing is
 downloaded or loaded at import time) and :meth:`TranscriptionEngine.unload`
 frees the model so a low-RAM machine can reclaim memory between runs.
+
+Whole-file transcription is gated by a Silero VAD model by
+default (``vad_enabled``, see :mod:`app.transcription.vad`):
+only speech regions are fed to faster-whisper and segment
+timestamps are mapped back to the original timeline. While
+the VAD model is absent or cannot be fetched, the whole file
+is transcribed exactly as before. Near-live chunked
+transcription opts out (``use_vad=False``) and is unchanged.
 
 Progress: :meth:`TranscriptionEngine.transcribe_file` calls
 ``progress_callback(fraction, elapsed_seconds, estimated_remaining_seconds)``
@@ -25,11 +36,14 @@ from pathlib import Path
 from typing import Callable
 
 from app.config import (
+    VAD_DEFAULT_ENABLED,
     WHISPER_COMPUTE_TYPE,
     WHISPER_DEFAULT_MODEL,
     WHISPER_DEVICE,
     WHISPER_MODELS,
+    load_settings,
 )
+from app.compute import whisper_device
 from app.storage.sessions import COMBINED_FILE, MIC_FILE
 
 logger = logging.getLogger("offair.transcription")
@@ -169,30 +183,60 @@ def whisper_model_cached(model_size: str,
 
 
 class TranscriptionEngine:
-    """faster-whisper transcription, CPU + int8 only.
+    """faster-whisper transcription (CPU/int8, CUDA when available).
 
     ``model`` is an injectable faster-whisper ``WhisperModel`` (or a fake
     with the same ``transcribe()`` interface) — tests pass a fake so no
     model download or hardware is needed.
+
+    ``vad_enabled`` gates whole-file transcription behind the
+    Silero VAD model (:mod:`app.transcription.vad`). ``None``
+    (the default) reads the persisted ``vad_enabled`` setting
+    for the real model path; with an injected ``model`` it
+    defaults to False so fake-model tests never touch the
+    VAD download. ``vad_detector`` is an injectable
+    ``(audio_path, samples) -> regions | None`` callable
+    (tests); ``None`` regions mean "fall back to the whole
+    file", ``[]`` means no speech.
     """
 
     def __init__(self, model_size: str = WHISPER_DEFAULT_MODEL, *,
-                 device: str = WHISPER_DEVICE,
-                 compute_type: str = WHISPER_COMPUTE_TYPE,
+                 device: str | None = None,
+                 compute_type: str | None = None,
+                 use_gpu: bool = True,
                  download_root: str | Path | None = None,
-                 model=None) -> None:
+                 model=None,
+                 vad_enabled: bool | None = None,
+                 vad_detector=None) -> None:
         if model_size not in WHISPER_MODELS:
             raise ValueError(
                 f"unknown Whisper model {model_size!r}; supported: "
                 f"{sorted(WHISPER_MODELS)}")
-        if device != "cpu":
+        if device not in (None, "cpu", "cuda"):
             raise ValueError(
-                f"OffAir is CPU-only: device must be 'cpu', got {device!r}")
+                f"device must be 'cpu', 'cuda' or None (auto), "
+                f"got {device!r}")
         self.model_size = model_size
-        self.device = device
-        self.compute_type = compute_type
+        # ``device``/``compute_type`` report what actually loaded;
+        # until then they hold the CPU defaults (also what an
+        # injected test model reports in transcript.json).
+        self.device = device or WHISPER_DEVICE
+        self.compute_type = compute_type or WHISPER_COMPUTE_TYPE
+        self._pinned_device = device
+        self._pinned_compute_type = compute_type
+        self.use_gpu = bool(use_gpu)
         self.download_root = str(download_root) if download_root else None
         self._model = model  # injected (tests) or None -> lazy-load real one
+        if vad_enabled is None:
+            if model is not None:
+                vad_enabled = False
+            else:
+                try:
+                    vad_enabled = bool(load_settings().vad_enabled)
+                except Exception:  # noqa: BLE001 — settings never break init
+                    vad_enabled = VAD_DEFAULT_ENABLED
+        self.vad_enabled = bool(vad_enabled)
+        self._vad_detector = vad_detector
 
     # ------------------------------------------------------------ model ---
     def _load_model(self):
@@ -203,14 +247,45 @@ class TranscriptionEngine:
         except ImportError as exc:
             raise RuntimeError(
                 "faster-whisper is not installed — install it with "
-                "`pip install -r requirements.txt` (CPU-only, no CUDA)."
+                "`pip install -r requirements.txt`."
             ) from exc
-        logger.info("Loading Whisper model %r (cpu, %s) …",
-                    self.model_size, self.compute_type)
-        self._model = WhisperModel(
-            self.model_size, device="cpu",
-            compute_type=self.compute_type,
-            download_root=self.download_root)
+        if self._pinned_device is not None:
+            device = self._pinned_device
+            compute_type = self._pinned_compute_type or (
+                "int8_float16" if device == "cuda"
+                else WHISPER_COMPUTE_TYPE)
+        elif self.use_gpu:
+            device, compute_type = whisper_device(True)
+            if self._pinned_compute_type is not None:
+                compute_type = self._pinned_compute_type
+        else:
+            device = WHISPER_DEVICE
+            compute_type = (self._pinned_compute_type
+                            or WHISPER_COMPUTE_TYPE)
+        logger.info("Loading Whisper model %r (%s, %s) …",
+                    self.model_size, device, compute_type)
+        try:
+            model = WhisperModel(
+                self.model_size, device=device,
+                compute_type=compute_type,
+                download_root=self.download_root)
+        except Exception as exc:
+            if device == "cpu":
+                raise
+            logger.warning(
+                "Whisper model failed to load on the graphics card "
+                "(%s, %s: %s) — falling back to CPU",
+                device, compute_type, exc)
+            device, compute_type = WHISPER_DEVICE, WHISPER_COMPUTE_TYPE
+            model = WhisperModel(
+                self.model_size, device=device,
+                compute_type=compute_type,
+                download_root=self.download_root)
+        self.device = device
+        self.compute_type = compute_type
+        logger.info("Whisper model %r running on %s (%s)",
+                    self.model_size, device, compute_type)
+        self._model = model
         return self._model
 
     def unload(self) -> None:
@@ -223,7 +298,8 @@ class TranscriptionEngine:
                         language: str = "en",
                         initial_prompt: str | None = None,
                         progress_callback: ProgressCallback | None = None,
-                        is_cancelled: Callable[[], bool] | None = None
+                        is_cancelled: Callable[[], bool] | None = None,
+                        use_vad: bool | None = None
                         ) -> TranscriptionResult:
         """Transcribe one audio file to timestamped segments.
 
@@ -248,6 +324,13 @@ class TranscriptionEngine:
         constructor itself cannot be interrupted mid-download, so a
         cancel during a first-run download waits for the load to
         return; the UI says so instead of promising an instant stop.
+
+        ``use_vad`` overrides the engine's ``vad_enabled`` for
+        this call: the near-live chunker passes False so
+        chunked transcription is unchanged, while whole-file
+        calls get the Silero VAD gate (speech regions only,
+        timestamps mapped back to the original timeline;
+        whole-file fallback while the VAD model is absent).
         """
         audio_path = Path(audio_path)
         if not audio_path.exists():
@@ -272,26 +355,48 @@ class TranscriptionEngine:
         started = time.monotonic()
         segments: list[Segment] = []
         cancelled = False
-        # faster-whisper returns (generator-of-segments, info); iterating
-        # the generator does the work, so progress is reported per segment.
         transcribe_kwargs: dict = {"language": language, "beam_size": 5}
         if initial_prompt:
             transcribe_kwargs["initial_prompt"] = initial_prompt
-        raw_segments, _info = model.transcribe(str(audio_path),
-                                               **transcribe_kwargs)
-        for raw in raw_segments:
-            if is_cancelled is not None and is_cancelled():
+        # Passes to run: (audio input, offset into the original
+        # timeline). Without the VAD gate — or when it falls
+        # back — this is the single whole-file pass, exactly
+        # as before. With the gate it is one pass per speech
+        # region over the decoded 16 kHz samples; segment
+        # timestamps get the region offset added back.
+        passes: list[tuple[object, float]] = [(str(audio_path), 0.0)]
+        if self.vad_enabled if use_vad is None else use_vad:
+            gated = self._vad_passes(audio_path)
+            if gated is not None:
+                passes = gated
+        for pass_index, (audio_input, offset) in enumerate(passes):
+            if cancelled:
+                break
+            # Between region passes (not before the first: the
+            # pre/post-load checks above already ran).
+            if (pass_index and is_cancelled is not None
+                    and is_cancelled()):
                 cancelled = True
                 break
-            segments.append(Segment(start=float(raw.start),
-                                    end=float(raw.end),
-                                    text=str(raw.text).strip()))
-            if progress_callback is not None and duration:
-                fraction = min(1.0, segments[-1].end / duration)
-                elapsed = time.monotonic() - started
-                remaining = (elapsed / fraction - elapsed
-                             if fraction > 0 else None)
-                progress_callback(fraction, elapsed, remaining)
+            # faster-whisper returns (generator-of-segments, info);
+            # iterating the generator does the work, so progress
+            # is reported per segment.
+            raw_segments, _info = model.transcribe(
+                audio_input, **transcribe_kwargs)
+            for raw in raw_segments:
+                if is_cancelled is not None and is_cancelled():
+                    cancelled = True
+                    break
+                segments.append(Segment(
+                    start=float(raw.start) + offset,
+                    end=float(raw.end) + offset,
+                    text=str(raw.text).strip()))
+                if progress_callback is not None and duration:
+                    fraction = min(1.0, segments[-1].end / duration)
+                    elapsed = time.monotonic() - started
+                    remaining = (elapsed / fraction - elapsed
+                                 if fraction > 0 else None)
+                    progress_callback(fraction, elapsed, remaining)
         wall = time.monotonic() - started
         if not cancelled and progress_callback is not None:
             progress_callback(1.0, wall, 0.0)
@@ -304,6 +409,39 @@ class TranscriptionEngine:
                     result.real_time_factor or 0,
                     " — cancelled" if cancelled else "")
         return result
+
+    def _vad_passes(self, audio_path: Path):
+        """Speech-region passes for the VAD gate, or ``None``.
+
+        ``None`` means fall back to the whole-file pass
+        (undecodable audio, VAD model absent/unavailable, any
+        gate error). An empty list means no speech — nothing
+        is transcribed. Otherwise one ``(samples, offset)``
+        pass per speech region.
+        """
+        from app.transcription import vad
+
+        try:
+            samples = vad.decode_16k_mono(audio_path)
+        except Exception as exc:  # noqa: BLE001 — gate never breaks a run
+            logger.warning("VAD gate could not decode %s (%s); "
+                           "transcribing the whole file.",
+                           audio_path.name, exc)
+            return None
+        detector = self._vad_detector or vad.speech_regions
+        try:
+            regions = detector(audio_path, samples)
+        except Exception as exc:  # noqa: BLE001 — gate never breaks a run
+            logger.warning("VAD gate failed (%s); transcribing "
+                           "the whole file.", exc)
+            return None
+        if regions is None:
+            return None
+        logger.info("VAD gate: %d speech region(s) in %s",
+                    len(regions), audio_path.name)
+        return [(samples[int(start * vad.SAMPLE_RATE):
+                         int(end * vad.SAMPLE_RATE)], float(start))
+                for start, end in regions]
 
     def write_transcript_files(
             self, session_dir: str | Path,
@@ -322,7 +460,7 @@ class TranscriptionEngine:
         audio_path = result.audio_path
         payload = {
             "model": result.model,
-            "device": "cpu",
+            "device": self.device,
             "compute_type": self.compute_type,
             "language": language,
             "audio_file": audio_path.name if audio_path is not None else None,

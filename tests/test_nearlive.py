@@ -159,3 +159,222 @@ def test_process_file_missing_audio_raises(tmp_path):
     transcriber = ChunkedTranscriber(engine=FakeEngine())
     with pytest.raises(FileNotFoundError):
         transcriber.process_file(tmp_path / "missing.wav")
+
+
+# ------------------------------------------------ pause-aware chunking -----
+from app.nearlive.chunker import pause_aware_windows  # noqa: E402
+
+
+def _speech_like_wav(path, duration=20.0, rate=16000, gaps=(), quiet=()):
+    t = np.arange(int(duration * rate)) / rate
+    samples = (0.3 * np.sin(2 * np.pi * 440 * t)).astype(np.float32)
+    for a, b in gaps:
+        samples[int(a * rate):int(b * rate)] = 0.0
+    for a, b, amp in quiet:
+        tt = np.arange(int(a * rate), int(b * rate)) / rate
+        samples[int(a * rate):int(b * rate)] = (
+            amp * np.sin(2 * np.pi * 440 * tt)).astype(np.float32)
+    sf.write(str(path), samples, rate, subtype="PCM_16")
+    return samples, rate
+
+
+def test_pause_aware_cut_at_pause_after_target(tmp_path):
+    samples, rate = _speech_like_wav(tmp_path / "a.wav", gaps=[(6.5, 7.5)])
+    windows = pause_aware_windows(samples, rate)
+    # Cut inside the pause, next window overlaps by 2 s.
+    assert 6.5 <= windows[0][1] <= 7.5
+    assert windows[1][0] == pytest.approx(windows[0][1] - 2.0)
+
+
+def test_pause_aware_cut_at_valley(tmp_path):
+    # 0.06 amplitude is >10 dB below the 0.3 active level but not
+    # a pause (above the -40 dBFS pause ceiling): a valley cut.
+    samples, rate = _speech_like_wav(
+        tmp_path / "a.wav", quiet=[(6.2, 6.6, 0.06)])
+    windows = pause_aware_windows(samples, rate)
+    assert 6.2 <= windows[0][1] <= 6.6
+
+
+def test_pause_aware_early_long_pause_cuts_before_target(tmp_path):
+    samples, rate = _speech_like_wav(tmp_path / "a.wav", gaps=[(4.0, 5.0)])
+    windows = pause_aware_windows(samples, rate)
+    assert 4.0 <= windows[0][1] <= 5.0
+    assert windows[0][1] - windows[0][0] >= 3.0  # min bound
+
+
+def test_pause_aware_continuous_audio_hard_cut_at_target(tmp_path):
+    samples, rate = _speech_like_wav(tmp_path / "a.wav", duration=30.0)
+    windows = pause_aware_windows(samples, rate)
+    # No break anywhere: quietest boundary ties everywhere, so
+    # the cut is the target itself; bounds always respected.
+    assert windows[0] == (0.0, 6.0)
+    for start, end in windows[:-1]:
+        assert 3.0 <= end - start <= 14.0
+    assert windows[-1][1] == pytest.approx(30.0)
+
+
+def test_pause_aware_bounds_and_coverage(tmp_path):
+    gaps = [(7.0, 7.6), (15.0, 16.0), (23.5, 24.0), (40.0, 41.0)]
+    samples, rate = _speech_like_wav(
+        tmp_path / "a.wav", duration=61.0, gaps=gaps)
+    windows = pause_aware_windows(samples, rate)
+    assert windows[0][0] == 0.0
+    assert windows[-1][1] == pytest.approx(61.0)
+    for (s0, e0), (s1, e1) in zip(windows, windows[1:]):
+        assert s1 == pytest.approx(e0 - 2.0)  # 2 s overlap
+        assert 3.0 <= e0 - s0 <= 14.0
+    covered = np.zeros(61, dtype=bool)
+    for start, end in windows:
+        covered[int(start):int(end) + 1] = True
+    assert covered.all()
+
+
+def test_pause_aware_live_waits_for_settled_cut(tmp_path):
+    # 8 s of continuous audio: no break yet and the 14 s max is
+    # not available, so nothing is due live.
+    samples, rate = _speech_like_wav(tmp_path / "a.wav", duration=8.0)
+    assert pause_aware_windows(samples, rate, final=False) == []
+    # With a pause after the target the first window is settled.
+    samples, rate = _speech_like_wav(
+        tmp_path / "b.wav", duration=8.0, gaps=[(6.5, 7.5)])
+    windows = pause_aware_windows(samples, rate, final=False)
+    assert len(windows) == 1 and 6.5 <= windows[0][1] <= 7.5
+
+
+def test_split_wav_pause_aware_flag(tmp_path):
+    wav = tmp_path / "a.wav"
+    _speech_like_wav(wav, duration=30.0, gaps=[(6.5, 7.5), (14.0, 15.0)])
+    fixed = split_wav_into_chunks(wav)
+    pause = split_wav_into_chunks(wav, pause_aware=True)
+    assert fixed[0] == (0.0, 25.0)
+    assert pause[0][1] < 10.0 and len(pause) > len(fixed)
+    with pytest.raises(ValueError, match="overlap_seconds"):
+        split_wav_into_chunks(wav, pause_aware=True, overlap_seconds=3.0)
+
+
+class _OverlapEngine:
+    """First chunk emits a segment the second chunk repeats via
+    the 2 s overlap (same absolute start + text)."""
+
+    def __init__(self):
+        self.calls = 0
+
+    def transcribe_file(self, audio_path, **kwargs):
+        self.calls += 1
+        if self.calls == 1:
+            segs = [Segment(5.0, 6.0, "overlap words")]
+        elif self.calls == 2:
+            segs = [Segment(0.0, 1.0, "overlap words"),
+                    Segment(3.0, 4.0, "new words")]
+        else:
+            segs = []
+        return TranscriptionResult(
+            segments=segs, model="tiny", audio_duration_seconds=7.0,
+            wall_seconds=0.1)
+
+    def unload(self):
+        pass
+
+
+def test_pause_chunking_process_file_dedup_and_timestamps(tmp_path):
+    wav = tmp_path / "a.wav"
+    _speech_like_wav(wav, duration=20.0, gaps=[(6.5, 7.5)])
+    transcriber = ChunkedTranscriber(
+        engine=_OverlapEngine(), pause_chunking=True)
+    assert transcriber.overlap_seconds == 2.0
+    chunks = transcriber.process_file(wav, work_dir=tmp_path / "work")
+    assert chunks[0].end == pytest.approx(7.0)
+    texts = [s.text for s in transcriber.segments]
+    assert texts == ["overlap words", "new words"]  # dedup held
+    starts = [s.start for s in transcriber.segments]
+    assert starts == sorted(starts)
+    assert all(0.0 <= s.start < s.end <= 20.0
+               for s in transcriber.segments)
+    assert transcriber.watermark_seconds == pytest.approx(20.0)
+
+
+def test_pause_chunking_process_new_audio_watermark(tmp_path):
+    wav = tmp_path / "a.wav"
+    _speech_like_wav(wav, duration=20.0, gaps=[(6.5, 7.5), (13.0, 14.0)])
+    transcriber = ChunkedTranscriber(
+        engine=FakeEngine(), pause_chunking=True)
+    chunks = transcriber.process_new_audio(wav, work_dir=tmp_path / "w")
+    # Settled windows only; the tail waits for more audio/finish.
+    assert chunks and chunks[0].end == pytest.approx(7.0)
+    assert transcriber.watermark_seconds == chunks[-1].end
+    assert transcriber.watermark_seconds < 20.0
+    rest = transcriber.finish(wav, work_dir=tmp_path / "w")
+    assert transcriber.watermark_seconds == pytest.approx(20.0)
+    assert rest[-1].end == pytest.approx(20.0)
+
+
+def test_pause_chunking_config_flag_roundtrip():
+    from app.config import AppConfig, config_from_settings, settings_to_dict
+
+    assert AppConfig().nearlive_pause_chunking in (True, False)
+    on = AppConfig(nearlive_pause_chunking=True)
+    assert config_from_settings(
+        settings_to_dict(on)).nearlive_pause_chunking is True
+    off = AppConfig(nearlive_pause_chunking=False)
+    assert config_from_settings(
+        settings_to_dict(off)).nearlive_pause_chunking is False
+
+
+class _StitchEngine:
+    """Chunk 2 re-emits chunk 1's sentence (shifted start, as the
+    2 s overlap does with real Whisper) plus new words."""
+
+    def __init__(self):
+        self.calls = 0
+
+    def transcribe_file(self, audio_path, **kwargs):
+        self.calls += 1
+        if self.calls == 1:
+            segs = [Segment(4.0, 6.8, "and we have three items")]
+        elif self.calls == 2:
+            # Absolute 4.9-9.0: repeats the emitted tail, then new.
+            segs = [Segment(0.0, 4.1,
+                            "and we have three items on the agenda")]
+        else:
+            segs = []
+        return TranscriptionResult(
+            segments=segs, model="tiny", audio_duration_seconds=7.0,
+            wall_seconds=0.1)
+
+    def unload(self):
+        pass
+
+
+def test_pause_chunking_stitches_overlap_sentence(tmp_path):
+    wav = tmp_path / "a.wav"
+    _speech_like_wav(wav, duration=20.0, gaps=[(6.5, 7.5)])
+    transcriber = ChunkedTranscriber(
+        engine=_StitchEngine(), pause_chunking=True)
+    transcriber.process_file(wav, work_dir=tmp_path / "work")
+    texts = [s.text for s in transcriber.segments]
+    assert texts == ["and we have three items", "on the agenda"]
+
+
+def test_pause_chunking_stitches_fuzzy_overlap(tmp_path):
+    class FuzzyEngine(_StitchEngine):
+        def transcribe_file(self, audio_path, **kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                segs = [Segment(4.0, 6.8, "today is friday 7th november")]
+            elif self.calls == 2:
+                segs = [Segment(0.0, 4.1,
+                                "today is friday the 7th of november "
+                                "and we have")]
+            else:
+                segs = []
+            return TranscriptionResult(
+                segments=segs, model="tiny",
+                audio_duration_seconds=7.0, wall_seconds=0.1)
+
+    wav = tmp_path / "a.wav"
+    _speech_like_wav(wav, duration=20.0, gaps=[(6.5, 7.5)])
+    transcriber = ChunkedTranscriber(
+        engine=FuzzyEngine(), pause_chunking=True)
+    transcriber.process_file(wav, work_dir=tmp_path / "work")
+    assert [s.text for s in transcriber.segments] == [
+        "today is friday 7th november", "and we have"]

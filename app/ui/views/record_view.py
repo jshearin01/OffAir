@@ -64,7 +64,11 @@ def build_record_view(win) -> QWidget:
         "The list refreshes when you open it.")
     app_picker_row.addWidget(app_picker_label)
     app_picker_row.addWidget(win.process_combo, 1)
+    app_picker_row.addWidget(win.app_picker_refresh_btn)
     record_layout.addLayout(app_picker_row)
+    # Empty-picker guidance (Dec 2026 UX round, C1): shown only
+    # when no app is playing sound — see _update_app_picker_hint.
+    record_layout.addWidget(win.app_picker_hint_label)
     # Stored on the window so the Dictation toggle can hide the
     # picker + system meter (mic-only) and show them again.
     win.app_picker_label = app_picker_label
@@ -77,6 +81,15 @@ def build_record_view(win) -> QWidget:
     record_layout.addWidget(system_level_label)
     record_layout.addWidget(win.system_meter)
     win.system_level_label = system_level_label
+    # Meter legend (Dec 2026 UX round, M7): colours mean nothing
+    # without it. Thresholds are the meter's own (green below
+    # 0.6, amber to 0.85, red above).
+    meter_legend = QLabel(
+        "Levels — green is a good level, amber is loud, red is "
+        "too loud.")
+    meter_legend.setObjectName("hint")
+    meter_legend.setWordWrap(True)
+    record_layout.addWidget(meter_legend)
     record_row = QHBoxLayout()
     record_row.addWidget(win.record_btn, 1)
     record_row.addWidget(win.dictation_btn)
@@ -112,14 +125,15 @@ def build_record_view(win) -> QWidget:
     live_title.setObjectName("sectionTitle")
     live_column.addWidget(live_title)
     live_hint = QLabel(
-        "Segments appear here while you record — transcribed in "
-        "25 s chunks as the meeting runs, and saved after every "
-        "chunk, so a crash loses at most the chunk in flight.")
+        "What is said appears here while you record — a draft, "
+        "saved as it goes, so a crash loses at most the last few "
+        "seconds. Speaker names in the draft are not final yet.")
     live_hint.setObjectName("hint")
     live_hint.setWordWrap(True)
     live_column.addWidget(live_hint)
-    # Active-model line (Nov 20 2026, Item 7): which Whisper
-    # model is transcribing — it follows the configured model.
+    # Active-model line: which transcription is running — the
+    # text is plain language ("Draft transcription…"), with the
+    # model detail kept in the tooltip only.
     live_column.addWidget(win.live_model_label)
     live_column.addWidget(win.nearlive_list, 1)
     # Manual near-live run for a recorded session (the old

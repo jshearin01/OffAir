@@ -82,6 +82,7 @@ _LIGHT = {
     "amber": "#D97706",
     "scroll_handle": "#D6D3D1",
     "scroll_handle_hover": "#A8A29E",
+    "check_border": "#8A8580",
     "tooltip_bg": "#292524",
     "tooltip_text": "#FAFAF9",
 }
@@ -115,6 +116,7 @@ _DARK = {
     "amber": "#F59E0B",
     "scroll_handle": "#3F3F4C",
     "scroll_handle_hover": "#52525B",
+    "check_border": "#A1A1AA",
     "tooltip_bg": "#26262C",
     "tooltip_text": "#F4F4F5",
 }
@@ -144,7 +146,7 @@ QLabel#timerLabel {{ font-size: 32px; font-weight: 600; color: {text};
 QLabel#timerLabel[recording="true"] {{ color: {red}; }}
 QLabel#sectionTitle {{ font-size: 12px; font-weight: 600; color: {text2}; }}
 QLabel#fieldLabel {{ font-size: 12px; font-weight: 600; color: {text2}; }}
-QLabel#hint {{ color: {text3}; font-size: 12px; }}
+QLabel#hint {{ color: {text2}; font-size: 12px; }}
 
 /* Loaded-session line on the Session view — which session the
    view is showing. Semibold secondary text, no box: it is a
@@ -225,6 +227,12 @@ QPushButton#dangerButton:hover {{ background-color: {red_soft_hover}; }}
 QPushButton#dangerButton:pressed {{
     background-color: {red_soft_hover}; }}
 QPushButton#dangerButton:focus {{ border: 2px solid {red}; }}
+/* A disabled destructive button must LOOK disabled: the ID selector
+   above beats the generic QPushButton:disabled rule, so without
+   this rule a disabled Delete/Stop kept its red fill and read as
+   an action that would do something (UX critique C3). */
+QPushButton#dangerButton:disabled {{ background-color: {surface2};
+    color: {text3}; border: 1px solid {border}; font-weight: 500; }}
 
 /* Inputs — surface fields, uniform padding, a visible accent
    focus ring (2 px border) and a subtle hover border. The same
@@ -279,9 +287,9 @@ QAbstractSpinBox::down-button:disabled {{
    language as the rest of the system: an 18 px rounded box /
    circle, accent fill when checked (radio: accent dot on a
    surface disc). No images: the fill is the check. */
-QCheckBox {{ color: {text}; spacing: 9px; }}
+QCheckBox {{ color: {text}; spacing: 9px; background-color: transparent; }}
 QCheckBox::indicator {{ width: 18px; height: 18px;
-    border: 1.5px solid {border_strong}; border-radius: {control_radius}px;
+    border: 1.5px solid {check_border}; border-radius: {control_radius}px;
     background-color: {surface}; }}
 QCheckBox::indicator:hover {{ border-color: {accent}; }}
 QCheckBox::indicator:checked {{ background-color: {accent};
@@ -291,9 +299,9 @@ QCheckBox::indicator:disabled {{ border-color: {border};
 QCheckBox::indicator:checked:disabled {{ background-color: {text3};
     border-color: {text3}; }}
 QCheckBox:disabled {{ color: {text3}; }}
-QRadioButton {{ color: {text}; spacing: 9px; }}
+QRadioButton {{ color: {text}; spacing: 9px; background-color: transparent; }}
 QRadioButton::indicator {{ width: 18px; height: 18px;
-    border: 1.5px solid {border_strong}; border-radius: {control_radius}px;
+    border: 1.5px solid {check_border}; border-radius: {control_radius}px;
     background-color: {surface}; }}
 QRadioButton::indicator:hover {{ border-color: {accent}; }}
 QRadioButton::indicator:checked {{ border: 1.5px solid {accent};

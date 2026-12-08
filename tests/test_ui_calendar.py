@@ -142,7 +142,7 @@ def test_badge_text_omits_subject_cleanly_when_absent():
         text = badge_text(summary, subject)
         assert "None" not in text
         assert not text.rstrip().endswith("—"), text
-        assert text == "10:00 · Teams · Teams"
+        assert text == "10:00 · Teams"
 
 
 def test_group_sessions_by_day_two_months_and_multi_day(tmp_path):
@@ -288,7 +288,7 @@ def test_nav_order_puts_calendar_between_library_and_session(
     try:
         assert [win.tabs.tabText(i) for i in range(win.tabs.count())] == [
             "Record", "Schedules", "Library", "Calendar", "Session",
-            "People", "Settings", "MCP setup", "Help"]
+            "People", "Settings", "Help", "MCP setup"]
         assert hasattr(win, "calendar_widget")
         # The calendar is a child of the Calendar view.
         assert win.calendar_widget in win._views["Calendar"].findChildren(

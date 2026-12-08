@@ -110,7 +110,8 @@ class SessionSummary:
 
     @property
     def status_text(self) -> str:
-        """Human status line, e.g. "Recorded · Transcribed · Diarized".
+        """Human status line, e.g. "Recorded · Transcribed · Speakers
+        labelled".
 
         Built only from the ``has_*`` flags (see
         :func:`summarize_session`) — "Recorded" is always true, and
@@ -123,7 +124,7 @@ class SessionSummary:
             return "Recorded — not transcribed yet"
         bits = ["Recorded", "Transcribed"]
         if self.has_diarization:
-            bits.append("Diarized")
+            bits.append("Speakers labelled")
         if self.has_suggestions:
             bits.append("Speakers identified")
         if self.has_llm_export:
@@ -216,6 +217,32 @@ def row_date_text(summary: SessionSummary) -> str:
     except ValueError:
         return stamp
     return day.strftime("%b %d, %Y")
+
+
+def humanize_speaker_labels(text: str,
+                            names: dict[str, str]) -> str:
+    """Replace ``SPEAKER_00``-style labels in ``text`` with names.
+
+    A label the session has a name for becomes that name; an
+    unnamed label becomes "Speaker A/B/…" (the wording Help uses
+    for unnamed voices). Never returns a ``SPEAKER_xx`` label
+    where a name is known.
+    """
+    import re
+
+    def _replace(match: "re.Match[str]") -> str:
+        label = match.group(0)
+        known = names.get(label)
+        if known and known != label:
+            return known
+        try:
+            number = int(label.rsplit("_", 1)[1])
+        except (ValueError, IndexError):
+            return label
+        return f"Speaker {chr(ord('A') + number)}" \
+            if number < 26 else label
+
+    return re.sub(r"SPEAKER_\d+", _replace, text)
 
 
 def library_row_lines(summary: SessionSummary) -> tuple[str, str]:

@@ -191,14 +191,13 @@ class SettingsDialog(QDialog if QT_AVAILABLE else object):  # type: ignore[misc]
             self.capture_mode_combo.findData(cfg.capture_system_mode))
         recording.addWidget(self.capture_mode_combo)
         recording.addWidget(_hint(
-            "Per-app capture records only the target app's audio "
-            "(WASAPI process loopback, Windows 10 build 20348+). "
-            "Auto falls back to system-wide loopback with a warning "
-            "when per-app is unavailable; Teams only fails loudly "
-            "instead, so a bad setup is never a silent recording. "
-            "Exception: the Teams desktop app always records "
-            "system-wide in Auto — process loopback returns silence "
-            "for it even mid-call (known Windows limitation)."))
+            "Per-app capture records only the target app's audio. "
+            "Auto falls back to recording everything you hear, "
+            "with a warning, when per-app is unavailable; Teams "
+            "only stops instead, so a bad setup is never a silent "
+            "recording. Exception: the Teams desktop app always "
+            "records everything in Auto — per-app capture returns "
+            "silence for it, even mid-call."))
 
         # Default recording source (Nov 20 2026, D4): the Record
         # view's Source dropdown is gone — this is the persisted
@@ -227,15 +226,15 @@ class SettingsDialog(QDialog if QT_AVAILABLE else object):  # type: ignore[misc]
         # recording is saved first, so a failed auto-step can never
         # lose it; every step stays re-runnable by hand.
         self.auto_process_check = QCheckBox(
-            "Automatically transcribe, diarize and identify speakers "
-            "after each recording (recommended)")
+            "Automatically transcribe, label speakers and identify "
+            "people after each recording (recommended)")
         self.auto_process_check.setChecked(cfg.auto_process_recordings)
         self.auto_process_check.setToolTip(
-            "Runs Whisper (base), sherpa diarization and speaker "
-            "identification in the background when a recording stops. "
-            "First use downloads the models (Whisper base ~142 MB, "
-            "sherpa ~33 MB). Untick to go back to the manual buttons "
-            "on the Session view.")
+            "Transcribes the recording, labels the speakers, and "
+            "matches voices to people you have named, in the "
+            "background when a recording stops. First use "
+            "downloads the needed models (~175 MB total). Untick "
+            "to go back to the manual buttons on the Session view.")
         recording.addWidget(self.auto_process_check)
         recording.addWidget(_hint(
             "Auto-processing runs in the background — the window stays "
@@ -246,7 +245,7 @@ class SettingsDialog(QDialog if QT_AVAILABLE else object):  # type: ignore[misc]
         # --- Transcription ---
         transcription_group, transcription = _section("Transcription")
         layout.addWidget(transcription_group)
-        transcription.addWidget(_field_label("Transcription model (CPU, int8):"))
+        transcription.addWidget(_field_label("Transcription model:"))
         self.model_combo = QComboBox()
         for name, info in WHISPER_MODELS.items():
             # The current build's default is marked, so the user
@@ -278,6 +277,20 @@ class SettingsDialog(QDialog if QT_AVAILABLE else object):  # type: ignore[misc]
         self._refresh_model_hint()
         transcription.addWidget(self.model_hint)
 
+        self.use_gpu_check = QCheckBox(
+            "Use graphics card when available")
+        self.use_gpu_check.setChecked(cfg.use_gpu)
+        self.use_gpu_check.setToolTip(
+            "Speeds up transcription and speaker labelling when a "
+            "graphics-card package is installed (see the GPU "
+            "guide). With the standard install everything runs on "
+            "the processor, exactly as before.")
+        transcription.addWidget(self.use_gpu_check)
+        transcription.addWidget(_hint(
+            "On by default. It only takes effect when an optional "
+            "graphics-card package is installed; otherwise OffAir "
+            "uses the processor and says so in the log. Turn it "
+            "off to always use the processor."))
         self.nearlive_check = QCheckBox(
             "Near-live chunked transcription enabled")
         self.nearlive_check.setChecked(cfg.near_live_enabled)
@@ -288,13 +301,18 @@ class SettingsDialog(QDialog if QT_AVAILABLE else object):  # type: ignore[misc]
         self.chunk_spin.setRange(5, 60)
         self.chunk_spin.setValue(int(cfg.nearlive_chunk_seconds))
         transcription.addWidget(self.chunk_spin)
+        self.pause_chunking_check = QCheckBox(
+            "Pause-aware near-live chunking (cut at pauses, "
+            "~6 s windows)")
+        self.pause_chunking_check.setChecked(cfg.nearlive_pause_chunking)
+        transcription.addWidget(self.pause_chunking_check)
 
-        # --- Speakers & diarization ---
-        speakers_group, speakers = _section("Speakers & diarization")
+        # --- Speakers & speaker labelling ---
+        speakers_group, speakers = _section("Speakers & speaker labelling")
         layout.addWidget(speakers_group)
-        # Diarization mode — from the DIARIZATION_MODES registry
+        # Speaker-labelling mode — from the DIARIZATION_MODES registry
         # (simple / full / sherpa), never hard-coded.
-        speakers.addWidget(_field_label("Diarization mode:"))
+        speakers.addWidget(_field_label("Speaker labelling mode:"))
         self.diarize_combo = QComboBox()
         for mode_key, mode_info in DIARIZATION_MODES.items():
             self.diarize_combo.addItem(mode_info["label"], mode_key)
@@ -306,7 +324,7 @@ class SettingsDialog(QDialog if QT_AVAILABLE else object):  # type: ignore[misc]
         # folder, expected-speaker hint (0 = auto, threshold
         # clustering discovers the count) and the clustering
         # threshold for auto mode. Defaults come from app.config.
-        sherpa_group = QGroupBox("Sherpa diarization (no token, CPU)")
+        sherpa_group = QGroupBox("Sherpa diarization (no token)")
         sherpa_layout = QFormLayout(sherpa_group)
         self.sherpa_model_dir_edit = QLineEdit(
             str(cfg.sherpa_model_dir) if cfg.sherpa_model_dir is not None
@@ -464,8 +482,8 @@ class SettingsDialog(QDialog if QT_AVAILABLE else object):  # type: ignore[misc]
         self.search_combo.addItem(
             "Text — exact words (fast, always works offline)", "text")
         self.search_combo.addItem(
-            "Semantic — meaning (downloads the MiniLM model once, "
-            "~22 MB)", "semantic")
+            "Semantic — by meaning (first use takes a moment)",
+            "semantic")
         self.search_combo.addItem(
             "Hybrid — exact matches first, then meaning (recommended)",
             "hybrid")
@@ -499,10 +517,10 @@ class SettingsDialog(QDialog if QT_AVAILABLE else object):  # type: ignore[misc]
             "auto-processing (Ollama on localhost only)")
         self.polish_check.setChecked(cfg.transcript_polish_enabled)
         self.polish_check.setToolTip(
-            "Writes transcript-polished.md, an AI rewrite of the "
-            "cleaned transcript. The verbatim transcript is never "
+            "Writes a separate AI rewrite of the cleaned-up "
+            "transcript. The as-spoken transcript is never "
             "touched. Needs Ollama running; a failed polish is "
-            "reported and the rule-cleaned version stays in place.")
+            "reported and the cleaned-up version stays in place.")
         ai.addWidget(self.polish_check)
 
         # --- Names ---
@@ -528,10 +546,10 @@ class SettingsDialog(QDialog if QT_AVAILABLE else object):  # type: ignore[misc]
             "correct spelling (whole words only).")
         names.addWidget(self.names_edit)
         names.addWidget(_hint(
-            "Names bias Whisper at decode time; corrections are "
-            "applied to the cleaned transcript (whole words only — "
-            "“Marcus” is never rewritten inside another word). The "
-            "verbatim transcript is never changed."))
+            "Names bias transcription at decode time; corrections "
+            "are applied to the cleaned-up transcript (whole words "
+            "only — “Marcus” is never rewritten inside another "
+            "word). The as-spoken transcript is never changed."))
 
         layout.addStretch(1)
 
@@ -638,6 +656,7 @@ class SettingsDialog(QDialog if QT_AVAILABLE else object):  # type: ignore[misc]
             # Touched save: the picked model, explicit True.
             whisper_model_explicit=(
                 self._model_explicit or self._model_touched),
+            use_gpu=self.use_gpu_check.isChecked(),
             diarization_mode=self.diarize_combo.currentData()
             or DIARIZATION_DEFAULT_MODE,
             sherpa_model_dir=(
@@ -650,6 +669,8 @@ class SettingsDialog(QDialog if QT_AVAILABLE else object):  # type: ignore[misc]
             hf_token_configured=self.hf_configured_check.isChecked(),
             near_live_enabled=self.nearlive_check.isChecked(),
             nearlive_chunk_seconds=float(self.chunk_spin.value()),
+            nearlive_pause_chunking=(
+                self.pause_chunking_check.isChecked()),
             # Theme is edited in the Settings view's Appearance
             # section (the "Dark mode" checkbox), not by this
             # dialog — preserve the incoming value (a plain dialog
@@ -680,6 +701,10 @@ class SettingsDialog(QDialog if QT_AVAILABLE else object):  # type: ignore[misc]
             tinyfix_mode=self._config.tinyfix_mode,
             tinyfix_enabled_explicit=(
                 self._config.tinyfix_enabled_explicit),
+            # vad_enabled is config-only for now (settings.json,
+            # no checkbox) — preserve the incoming value so a
+            # plain dialog save never resets it to the default.
+            vad_enabled=self._config.vad_enabled,
         )
         return cfg
 

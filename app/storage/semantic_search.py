@@ -83,6 +83,7 @@ from pathlib import Path
 
 import numpy as np
 
+from app.compute import create_onnx_session
 from app.storage.sessions import METADATA_FILE, list_sessions
 from app.transcription.engine import Segment
 from app.transcription.exports import load_transcript_json
@@ -265,7 +266,7 @@ def _mean_pool(last_hidden_state: np.ndarray,
 
 # --- MiniLM embedder ---------------------------------------------------------
 class MiniLMEmbedder:
-    """all-MiniLM-L6-v2 via onnxruntime (CPU), lazily loaded.
+    """all-MiniLM-L6-v2 via onnxruntime (CPU-first), lazily loaded.
 
     The model + vocabulary are downloaded on first use from
     public Hugging Face (no token / login) into ``model_dir``.
@@ -273,7 +274,9 @@ class MiniLMEmbedder:
     nothing heavy; :meth:`embed` triggers the lazy load.
     """
 
-    def __init__(self, model_dir: str | Path | None = None) -> None:
+    def __init__(self, model_dir: str | Path | None = None, *,
+                 use_gpu: bool = True) -> None:
+        self.use_gpu = bool(use_gpu)
         self.model_dir = Path(model_dir) if model_dir is not None \
             else default_model_dir()
         self._session = None
@@ -371,9 +374,9 @@ class MiniLMEmbedder:
             self._tokenizer = WordPieceTokenizer.from_vocab_file(
                 vocab_path)
             options = ort.SessionOptions()
-            self._session = ort.InferenceSession(
-                str(self._model_path), options,
-                providers=["CPUExecutionProvider"])
+            self._session = create_onnx_session(
+                self._model_path, use_gpu=self.use_gpu,
+                label="MiniLM search model", session_options=options)
         except Exception as exc:  # noqa: BLE001 — surfaced as guidance
             raise ModelNotAvailableError(
                 f"Could not load the MiniLM model from "
@@ -548,10 +551,12 @@ class SemanticSearchIndex:
     def __init__(self, output_root: str | Path,
                  embedder: MiniLMEmbedder | None = None,
                  model_dir: str | Path | None = None,
-                 db_path: str | Path | None = None) -> None:
+                 db_path: str | Path | None = None,
+                 use_gpu: bool = True) -> None:
         self.output_root = Path(output_root)
         self._embedder = embedder
         self._model_dir = model_dir
+        self._use_gpu = bool(use_gpu)
         self.db_path = (Path(db_path) if db_path is not None
                         else self.output_root / SEMANTIC_INDEX_FILE)
         self._conn: sqlite3.Connection | None = None
@@ -567,7 +572,8 @@ class SemanticSearchIndex:
 
     def _embedder_or_default(self) -> MiniLMEmbedder:
         if self._embedder is None:
-            self._embedder = MiniLMEmbedder(model_dir=self._model_dir)
+            self._embedder = MiniLMEmbedder(
+                model_dir=self._model_dir, use_gpu=self._use_gpu)
         return self._embedder
 
     @staticmethod

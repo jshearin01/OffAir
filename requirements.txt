@@ -1,4 +1,8 @@
-# OffAir Phase 1 — Windows 10/11, Python 3.10+, CPU-only, no CUDA/GPU.
+# OffAir Phase 1 — Windows 10/11, Python 3.10+, CPU-first.
+# This file installs CPU-only builds; graphics-card acceleration is
+# optional and needs a separate provider package (onnxruntime-
+# directml / onnxruntime-gpu / onnxruntime-ep-webgpu, a sherpa-onnx
+# GPU build) — see docs/GPU.md. Nothing GPU-related is required.
 # Install in a virtual environment:
 #   python -m venv .venv
 #   .venv\Scripts\activate        (Windows)
@@ -41,8 +45,9 @@ sounddevice>=0.5; sys_platform == "linux"
 soundfile>=0.12
 numpy>=1.26
 psutil>=5.9
-# Phase 2 — transcription (CPU-only). faster-whisper pulls in ctranslate2;
-# it does NOT pull torch/CUDA.
+# Phase 2 — transcription (CPU by default; CUDA when an NVIDIA GPU
+# is present and the setting is on). faster-whisper pulls in
+# ctranslate2; it does NOT pull torch/CUDA.
 faster-whisper>=1.1
 # PyAV pin: faster-whisper 1.2.1 declares only `av>=11`, but its
 # decode_audio() calls av.open(..., metadata_errors="ignore"), a kwarg

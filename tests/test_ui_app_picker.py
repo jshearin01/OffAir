@@ -128,8 +128,9 @@ def test_picker_empty_state(qapp, tmp_path, monkeypatch):
         assert win.process_combo.itemText(
             win.process_combo.count() - 1) == "Other app…"
         assert win.selected_process_name() is None
-        # No app picked: the explanation says so honestly.
-        assert "the chosen app" in win.mode_label.text()
+        # No app picked: the explanation says so honestly, and
+        # gives the next action instead of naming a phantom app.
+        assert "no app picked yet" in win.mode_label.text()
     finally:
         win.close()
 

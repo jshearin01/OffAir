@@ -13,7 +13,7 @@ from __future__ import annotations
 from app.ui.level_meter import QT_AVAILABLE
 
 if QT_AVAILABLE:
-    from PyQt6.QtWidgets import QVBoxLayout, QWidget
+    from PyQt6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 from app.ui.calendar_view import CalendarWidget
 
@@ -21,14 +21,23 @@ from app.ui.calendar_view import CalendarWidget
 def build_calendar_view(win) -> QWidget:
     """Build the Calendar page; the widget lives on ``win``.
 
-    No page title or hint paragraph: the left nav already names
-    the page, and the widget's single control row plus the grid
-    tooltip carry the guidance, so the grid fills the page.
+    A short title + hint above the grid: the left nav names the
+    page, but nothing said a badge could be clicked.
     """
     page = QWidget()
     layout = QVBoxLayout(page)
     layout.setContentsMargins(0, 0, 0, 0)
-    layout.setSpacing(0)
+    layout.setSpacing(8)
+
+    title = QLabel("Calendar")
+    title.setObjectName("sectionTitle")
+    layout.addWidget(title)
+    hint = QLabel(
+        "One badge per recording, on the day it was recorded. "
+        "Click a badge to open that recording.")
+    hint.setObjectName("hint")
+    hint.setWordWrap(True)
+    layout.addWidget(hint)
 
     win.calendar_widget = CalendarWidget(win.config.output_root)
     win.calendar_widget.session_requested.connect(
