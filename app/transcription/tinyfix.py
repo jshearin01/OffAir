@@ -17,13 +17,17 @@ cleanup layer.
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import re
 import urllib.request
 from pathlib import Path
 
+from app.model_artifacts import (
+    ArtifactVerificationError,
+    artifact_is_valid,
+    install_verified,
+)
 from app.transcription.tinyfix_engine import (
     SPELLING_MIN_CONFIDENCE,
     WITH_MODEL_WEIGHTS,
@@ -83,14 +87,6 @@ def model_dir() -> Path:
     return _models_root()
 
 
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with open(path, "rb") as handle:
-        for chunk in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 class TinyfixUnavailableError(RuntimeError):
     """Raised when the model cannot be loaded (no onnxruntime, no
     network for the first download, or a hash mismatch). Callers
@@ -100,7 +96,13 @@ class TinyfixUnavailableError(RuntimeError):
 def _download_file(url: str, dest: Path, expected_sha256: str,
                    status_callback=None) -> None:
     """Downloads one file with the certifi CA bundle (sherpa
-    pattern), verifying its hash before it is trusted."""
+    pattern), verifying its hash before it is trusted.
+
+    The download goes to a temp file, which is verified (markup
+    sniff + hash) before it atomically replaces ``dest`` — a
+    failed download never overwrites a previous good copy.
+    """
+    tmp = dest.with_name(dest.name + ".part")
 
     def _report(message: str) -> None:
         if status_callback is not None:
@@ -120,7 +122,7 @@ def _download_file(url: str, dest: Path, expected_sha256: str,
     try:
         with urllib.request.urlopen(request, context=context,
                                     timeout=120) as response, open(
-                                        dest, "wb") as handle:
+                                        tmp, "wb") as handle:
             total = int(response.headers.get("Content-Length") or 0)
             received = 0
             while True:
@@ -135,13 +137,15 @@ def _download_file(url: str, dest: Path, expected_sha256: str,
                 else:
                     _report("Downloading tinyfix model…")
     except Exception as exc:  # noqa: BLE001 — any failure degrades
-        dest.unlink(missing_ok=True)
+        tmp.unlink(missing_ok=True)
         raise TinyfixUnavailableError(
             f"tinyfix model download failed: {exc}") from exc
-    if _sha256(dest) != expected_sha256:
-        dest.unlink(missing_ok=True)
+    try:
+        install_verified(tmp, dest, expected_sha256=expected_sha256)
+    except ArtifactVerificationError as exc:
         raise TinyfixUnavailableError(
-            f"tinyfix model file {dest.name} failed its hash check")
+            f"tinyfix model file {dest.name} failed verification: "
+            f"{exc}") from exc
 
 
 def ensure_model_files(status_callback=None) -> Path:
@@ -153,7 +157,7 @@ def ensure_model_files(status_callback=None) -> Path:
     target.mkdir(parents=True, exist_ok=True)
     for filename, expected in MODEL_FILES:
         path = target / filename
-        if path.exists() and _sha256(path) == expected:
+        if artifact_is_valid(path, expected_sha256=expected):
             continue
         if status_callback is not None:
             status_callback(f"Downloading tinyfix model ({filename})…")

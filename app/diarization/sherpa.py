@@ -67,6 +67,7 @@ first appearance, because threshold clustering can leave gaps
 from __future__ import annotations
 
 import logging
+import shutil
 import ssl
 import tarfile
 import time
@@ -79,6 +80,11 @@ import numpy as np
 
 from app.compute import log_sherpa_provider, sherpa_provider
 from app.diarization.simple import load_wav_mono
+from app.model_artifacts import (
+    ArtifactVerificationError,
+    artifact_is_valid,
+    install_verified,
+)
 
 logger = logging.getLogger("offair.diarization.sherpa")
 
@@ -92,9 +98,28 @@ SEGMENTATION_TARBALL = "sherpa-onnx-pyannote-segmentation-3-0.tar.bz2"
 SEGMENTATION_MODEL_FILE = "model.onnx"  # inside the extracted tarball dir
 SEGMENTATION_TARBALL_BYTES = 6958444
 SEGMENTATION_MODEL_BYTES = 5992913
-EMBEDDING_RELEASE_TAG = "speaker-recongition-models"
+# SHA-256 pins for the sherpa artifacts. The publisher (k2-fsa /
+# sherpa-onnx) publishes NO hash for these release files — the
+# release pages carry no checksum — so these are pinned from a
+# verified download already on this machine (measured 2026-12-06
+# from ~/.offair/models/, sizes matching the constants above),
+# NOT publisher-published. The tarball hash is corroborated by an
+# independent third-party pin of the same file, but it is still
+# recorded here as locally pinned, not publisher-published. If
+# the release files ever change, the size check fails first and
+# this comment says where the new pin must come from. The
+# extracted model.onnx is verified separately after extraction:
+# a tarball with the right hash cannot smuggle in a different
+# model, and a bad extraction is caught too.
+SEGMENTATION_TARBALL_SHA256 = (
+    "24615ee884c897d9d2ba09bb4d30da6bb1b15e685065962db5b02e76e4996488")
+SEGMENTATION_MODEL_SHA256 = (
+    "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079")
 EMBEDDING_MODEL_FILE = "3dspeaker_speech_eres2net_sv_en_voxceleb_16k.onnx"
 EMBEDDING_MODEL_BYTES = 26485263
+EMBEDDING_MODEL_SHA256 = (
+    "c59158379255ad66e161679cca6af8d52d51e389e3224ab7d7a7baae295c2db5")
+EMBEDDING_RELEASE_TAG = "speaker-recongition-models"
 # 3D-Speaker ERes2Net models are Apache 2.0 (see TRYOUTS.md).
 EMBEDDING_MODEL_LICENSE = "Apache-2.0"
 
@@ -245,12 +270,19 @@ def _ssl_context() -> ssl.SSLContext:
 
 
 def _download(url: str, dest: Path, expected_bytes: int | None = None,
+              expected_sha256: str | None = None,
               progress_callback=None) -> None:
-    """Download ``url`` to ``dest`` (atomic-ish: temp file + rename).
+    """Download ``url`` to ``dest`` (staged: temp file + verify + rename).
+
+    The download goes to a ``.part`` temp file, which is verified
+    (size + SHA-256 + markup sniff) before it replaces ``dest``,
+    so a corrupt, truncated, or block-page download never
+    overwrites a previous good copy, and a failed download leaves
+    no partial file behind.
 
     Raises :class:`SherpaModelError` with the guided message on
-    any network failure, and on a size mismatch when the expected
-    size is known.
+    any network failure, and on a size/hash/markup mismatch when
+    the expected value is known.
     """
     tmp = dest.with_suffix(dest.suffix + ".part")
     try:
@@ -274,15 +306,63 @@ def _download(url: str, dest: Path, expected_bytes: int | None = None,
         raise SherpaModelError(
             f"Failed to download {url}: {exc}\n\n"
             + model_download_guide()) from exc
-    if expected_bytes is not None and tmp.stat().st_size != expected_bytes:
-        tmp.unlink(missing_ok=True)
+    try:
+        install_verified(tmp, dest, expected_bytes=expected_bytes,
+                         expected_sha256=expected_sha256)
+    except ArtifactVerificationError as exc:
         raise SherpaModelError(
-            f"Downloaded {dest.name} has an unexpected size "
-            f"(got {tmp.stat().st_size if tmp.exists() else '?'} bytes, "
-            f"expected {expected_bytes}) — the download may be "
-            f"incomplete or the release may have changed.\n\n"
-            + model_download_guide())
-    tmp.replace(dest)
+            f"Downloaded {dest.name} failed verification: {exc} — "
+            f"the download may be incomplete, corrupt, or a proxy "
+            f"block page, or the release may have changed.\n\n"
+            + model_download_guide()) from exc
+
+
+def _extract_segmentation_model(tarball: Path, model_dir: Path) -> Path:
+    """Extract ``model.onnx`` from ``tarball`` into ``model_dir``.
+
+    Extraction goes to a temp directory; the extracted model is
+    verified (size + SHA-256 + markup sniff) there, and only
+    then does it replace the installed ``model.onnx`` — a bad
+    extraction never overwrites a previous good copy. Only the
+    model file is replaced; the tarball's other files (README,
+    scripts) are left as they were.
+    """
+    seg_dir = model_dir / "sherpa-onnx-pyannote-segmentation-3-0"
+    tmp_dir = model_dir / ".sherpa-onnx-pyannote-segmentation-3-0.part"
+    if tmp_dir.exists():
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        try:
+            with tarfile.open(tarball, "r:bz2") as tf:
+                # filter="data": only regular files/dirs, no
+                # absolute paths or device nodes (also silences
+                # the Python 3.14 extraction-filter warning).
+                tf.extractall(tmp_dir, filter="data")
+        except (tarfile.TarError, OSError) as exc:
+            raise SherpaModelError(
+                f"Could not extract {tarball}: {exc}\n\n"
+                + model_download_guide()) from exc
+        extracted = tmp_dir / seg_dir.name / SEGMENTATION_MODEL_FILE
+        if not extracted.exists():
+            raise SherpaModelError(
+                f"Downloaded {SEGMENTATION_TARBALL} but it did not "
+                f"contain {SEGMENTATION_MODEL_FILE} where expected.\n\n"
+                + model_download_guide())
+        try:
+            seg_dir.mkdir(parents=True, exist_ok=True)
+            install_verified(extracted, seg_dir / SEGMENTATION_MODEL_FILE,
+                             expected_bytes=SEGMENTATION_MODEL_BYTES,
+                             expected_sha256=SEGMENTATION_MODEL_SHA256)
+        except ArtifactVerificationError as exc:
+            raise SherpaModelError(
+                f"Extracted {SEGMENTATION_MODEL_FILE} failed "
+                f"verification: {exc} — the tarball contents may "
+                f"have changed.\n\n"
+                + model_download_guide()) from exc
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+    return seg_dir / SEGMENTATION_MODEL_FILE
 
 
 def ensure_sherpa_models(model_dir: str | Path | None = None,
@@ -293,9 +373,13 @@ def ensure_sherpa_models(model_dir: str | Path | None = None,
     Downloads any missing model into ``model_dir`` (default
     ``~/.offair/models/sherpa-diarization/``) from the public
     GitHub releases — no token, no login. A file already present
-    at the expected size is reused and never re-downloaded. The
+    and passing verification (exact size + pinned SHA-256 + no
+    markup) is reused and never re-downloaded; a present file
+    that fails verification is discarded and re-downloaded, so
+    a corrupt or block-page cache is never trusted. The
     segmentation tarball is extracted in place; the extracted
-    ``model.onnx`` is what the pipeline loads.
+    ``model.onnx`` is verified before it replaces any previous
+    copy.
 
     Raises :class:`SherpaModelError` (guided message) when a
     download fails — e.g. the machine is offline on first use.
@@ -307,43 +391,36 @@ def ensure_sherpa_models(model_dir: str | Path | None = None,
     seg_model = seg_dir / SEGMENTATION_MODEL_FILE
     emb_model = model_dir / EMBEDDING_MODEL_FILE
 
-    if not emb_model.exists() \
-            or emb_model.stat().st_size != EMBEDDING_MODEL_BYTES:
+    if not artifact_is_valid(emb_model,
+                             expected_bytes=EMBEDDING_MODEL_BYTES,
+                             expected_sha256=EMBEDDING_MODEL_SHA256):
+        emb_model.unlink(missing_ok=True)
         logger.info("Downloading sherpa ERes2Net model (%s MB) …",
                     EMBEDDING_MODEL_BYTES // 1_000_000)
         _download(
             f"{SHERPA_RELEASE_BASE}/{EMBEDDING_RELEASE_TAG}/"
             f"{EMBEDDING_MODEL_FILE}",
             emb_model, expected_bytes=EMBEDDING_MODEL_BYTES,
+            expected_sha256=EMBEDDING_MODEL_SHA256,
             progress_callback=progress_callback)
-    if not seg_model.exists() \
-            or seg_model.stat().st_size != SEGMENTATION_MODEL_BYTES:
+    if not artifact_is_valid(seg_model,
+                             expected_bytes=SEGMENTATION_MODEL_BYTES,
+                             expected_sha256=SEGMENTATION_MODEL_SHA256):
         tarball = model_dir / SEGMENTATION_TARBALL
-        if not tarball.exists() \
-                or tarball.stat().st_size != SEGMENTATION_TARBALL_BYTES:
+        if not artifact_is_valid(tarball,
+                                 expected_bytes=SEGMENTATION_TARBALL_BYTES,
+                                 expected_sha256=SEGMENTATION_TARBALL_SHA256):
+            tarball.unlink(missing_ok=True)
             logger.info("Downloading sherpa segmentation model (%s MB) …",
                         SEGMENTATION_TARBALL_BYTES // 1_000_000)
             _download(
                 f"{SHERPA_RELEASE_BASE}/{SEGMENTATION_RELEASE_TAG}/"
                 f"{SEGMENTATION_TARBALL}",
                 tarball, expected_bytes=SEGMENTATION_TARBALL_BYTES,
+                expected_sha256=SEGMENTATION_TARBALL_SHA256,
                 progress_callback=progress_callback)
         logger.info("Extracting segmentation model …")
-        try:
-            with tarfile.open(tarball, "r:bz2") as tf:
-                # filter="data": only regular files/dirs, no
-                # absolute paths or device nodes (also silences
-                # the Python 3.14 extraction-filter warning).
-                tf.extractall(model_dir, filter="data")
-        except (tarfile.TarError, OSError) as exc:
-            raise SherpaModelError(
-                f"Could not extract {tarball}: {exc}\n\n"
-                + model_download_guide()) from exc
-        if not seg_model.exists():
-            raise SherpaModelError(
-                f"Downloaded {SEGMENTATION_TARBALL} but it did not "
-                f"contain {SEGMENTATION_MODEL_FILE} where expected.\n\n"
-                + model_download_guide())
+        seg_model = _extract_segmentation_model(tarball, model_dir)
     return seg_model, emb_model
 
 
@@ -362,8 +439,10 @@ def check_availability(model_dir: str | Path | None = None) -> dict:
            / SEGMENTATION_MODEL_FILE)
     emb = model_dir / EMBEDDING_MODEL_FILE
     models_present = (
-        seg.exists() and seg.stat().st_size == SEGMENTATION_MODEL_BYTES
-        and emb.exists() and emb.stat().st_size == EMBEDDING_MODEL_BYTES)
+        artifact_is_valid(seg, expected_bytes=SEGMENTATION_MODEL_BYTES,
+                          expected_sha256=SEGMENTATION_MODEL_SHA256)
+        and artifact_is_valid(emb, expected_bytes=EMBEDDING_MODEL_BYTES,
+                              expected_sha256=EMBEDDING_MODEL_SHA256))
     installed = sherpa_importable()
     return {"installed": installed, "models_present": models_present,
             "model_dir": str(model_dir), "label": MODE_LABEL,

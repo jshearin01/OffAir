@@ -17,7 +17,10 @@ query                →  same embedding → cosine similarity → ranked hits
 - **Model:** `sentence-transformers/all-MiniLM-L6-v2`, ONNX int8
   (`onnx/model_quint8_avx2.onnx`, 23.0 MB) + `vocab.txt`
   (232 KB), downloaded once from public Hugging Face (no token /
-  login) into `~/.offair/models/all-MiniLM-L6-v2/`. Run with
+  login) into `~/.offair/models/all-MiniLM-L6-v2/`, verified
+  against pinned sizes and SHA-256 hashes (plus a markup sniff
+  for proxy block pages) before use — a cached copy that fails
+  verification is discarded and re-downloaded. Run with
   onnxruntime (CPU by default; graphics card when an optional
   provider package is installed — see [GPU.md](GPU.md)). No torch,
   no transformers, no cloud.
