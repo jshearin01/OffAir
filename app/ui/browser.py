@@ -17,6 +17,7 @@ from app.config import AppConfig, DEFAULT_SEARCH_MODE, SEARCH_MODES
 from app.exports.llm_export import export_llm_markdown_from_session
 from app.storage.browser import (
     SessionSummary,
+    bm25_search_sessions,
     hybrid_search,
     list_session_summaries,
     list_sources,
@@ -468,14 +469,18 @@ if QT_AVAILABLE:
                     hits = index.semantic_search(query)
             except ModelNotAvailableError as exc:
                 # Offline (or download failed): say so plainly and
-                # fall back to the substring search that always
-                # works, instead of showing an empty list.
-                # (search_sessions in hybrid mode falls back to
-                # text internally, so this cannot raise.)
-                self._summaries = search_sessions(
-                    root, query, mode="text",
-                    source=selected_source,
-                    speaker=selected_speaker)
+                # fall back to the BM25 lexical tier (stemmed,
+                # fuzzy names-dictionary aliases, no download)
+                # instead of showing an empty list.
+                self._summaries = [
+                    summary for summary in
+                    bm25_search_sessions(root, query)
+                    if (selected_source is None
+                        or summary.source == selected_source)
+                    and (not selected_speaker
+                         or any(name.strip().lower()
+                                == selected_speaker.strip().lower()
+                                for name in summary.speakers))]
                 self._row_summaries = list(self._summaries)
                 for summary in self._summaries:
                     self.session_list.addItem(self._format_row(summary))

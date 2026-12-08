@@ -17,10 +17,12 @@ is the Phase 5 behaviour, unchanged; ``mode="semantic"`` needs
 the MiniLM model and raises ModelNotAvailableError from
 :mod:`app.storage.semantic_search` when the model cannot be
 fetched. Hybrid is best-effort: when the model is unavailable
-(not installed, offline, first-use download failed) it degrades
-to the text search instead of raising, so the default search
-path never breaks — callers that need to *know* the model is
-missing should call :func:`hybrid_search` directly.
+(not installed, offline, first-use download failed) it falls
+back to the BM25 lexical tier (:mod:`app.storage.bm25_search`:
+stemmed BM25 + phrase + names-dictionary fuzzy aliases, no
+download) instead of raising, so the default search path never
+breaks — callers that need to *know* the model is missing
+should call :func:`hybrid_search` directly.
 """
 from __future__ import annotations
 
@@ -31,6 +33,7 @@ from datetime import datetime
 from pathlib import Path
 
 from app.diarization.names import load_speaker_names
+from app.storage.bm25_search import BM25Index
 from app.storage.semantic_search import (
     HYBRID_TEXT_BOOST,
     SEMANTIC_DEFAULT_THRESHOLD,
@@ -410,8 +413,9 @@ def search_sessions(output_root: str | Path,
     query (see :mod:`app.storage.semantic_search`).
     Hybrid is best-effort: when the MiniLM model cannot be fetched
     (not installed, offline, first-use download failed) it falls
-    back to the text search instead of raising, so the default
-    search path never breaks. ``mode="semantic"`` still raises
+    back to the BM25 lexical tier (:func:`bm25_search_sessions`)
+    instead of raising, so the default search path never breaks.
+    ``mode="semantic"`` still raises
     ``ModelNotAvailableError`` in that case — the caller asked
     for meaning matches explicitly. An empty / blank query returns
     every session, newest first, in every mode. ``index`` is
@@ -440,10 +444,10 @@ def search_sessions(output_root: str | Path,
             # any machine without the model — the UI layer tells
             # the user the semantic part is unavailable.
             logger.info("hybrid search: MiniLM unavailable, "
-                        "falling back to text search")
+                        "falling back to BM25 lexical search")
             return _filter_by_speaker(
                 _filter_by_source(
-                    _search_sessions_text(output_root, query), source),
+                    bm25_search_sessions(output_root, query), source),
                 speaker)
     else:
         hits = _semantic_hits_to_sessions(output_root, query,
@@ -528,6 +532,73 @@ def hybrid_search(output_root: str | Path, query: str, *,
     return hits[:top_k]
 
 
+def bm25_search(output_root: str | Path, query: str, *,
+                top_k: int = SEMANTIC_DEFAULT_TOP_K,
+                dictionary=None) -> list[SemanticHit]:
+    """BM25 lexical hits — the no-model fallback tier.
+
+    Ranks sessions by stemmed BM25 over transcript text (plus
+    speaker names, display name and app name), with phrase
+    matching and fuzzy aliases seeded from the names dictionary
+    (``dictionary`` injectable for tests; loaded from
+    ``~/.offair/names_dictionary.json`` by default). Sessions
+    that only match as a plain substring (session id, partial
+    word) are appended as ``match_type="text"`` hits so fallback
+    recall is never worse than the old text search. BM25 hits
+    carry ``match_type="bm25"`` and their BM25 score.
+    """
+    query = (query or "").strip()
+    if not query:
+        return []
+    if dictionary is None:
+        from app.transcription.names_dictionary import (
+            load_names_dictionary)
+        dictionary = load_names_dictionary()
+    aliases: dict[str, list[str]] = {}
+    for wrong, right in dictionary.corrections.items():
+        aliases.setdefault(wrong, []).append(right)
+        aliases.setdefault(right, []).append(wrong)
+    summaries = list_session_summaries(output_root)
+    documents = []
+    texts: dict[str, str] = {}
+    for summary in summaries:
+        text = session_transcript_text(summary.path)
+        texts[summary.session_id] = text
+        documents.append((summary.session_id, "\n".join([
+            summary.display_name, summary.app_name or "",
+            " ".join(summary.speakers), text])))
+    index = BM25Index(documents,
+                      alias_terms=dictionary.prompt_terms(),
+                      aliases=aliases)
+    hits = [SemanticHit(session_id=hit.doc_id, chunk_id=-1,
+                        start_s=0.0, end_s=0.0,
+                        text=_snippet_around(texts[hit.doc_id], query),
+                        score=hit.score, match_type="bm25")
+            for hit in index.search(query, top_k=top_k)]
+    seen = {hit.session_id for hit in hits}
+    for summary in _search_sessions_text(output_root, query):
+        if summary.session_id not in seen:
+            hits.append(SemanticHit(
+                session_id=summary.session_id, chunk_id=-1,
+                start_s=0.0, end_s=0.0,
+                text=_snippet_around(texts[summary.session_id], query),
+                score=0.0, match_type="text"))
+    return hits
+
+
+def bm25_search_sessions(output_root: str | Path,
+                         query: str) -> list[SessionSummary]:
+    """Sessions matching ``query`` in BM25 relevance order."""
+    summaries = {s.session_id: s
+                 for s in list_session_summaries(output_root)}
+    ordered: list[SessionSummary] = []
+    for hit in bm25_search(output_root, query, top_k=0):
+        summary = summaries.get(hit.session_id)
+        if summary is not None and summary not in ordered:
+            ordered.append(summary)
+    return ordered
+
+
 def _snippet_around(text: str, query: str, radius: int = 140) -> str:
     """~300 chars of ``text`` centred on the first ``query`` hit."""
     lower = text.lower()
@@ -569,6 +640,8 @@ def load_session_transcript(session_dir: str | Path):
 
 __all__ = [
     "SEARCH_MODES",
+    "bm25_search",
+    "bm25_search_sessions",
     "SessionSummary",
     "hybrid_search",
     "library_row_lines",

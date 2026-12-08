@@ -231,8 +231,9 @@ def test_search_meetings_semantic_falls_back_when_model_missing(demo_root):
     broken = OffAirMCPTools(
         root, index=SemanticSearchIndex(root, embedder=BrokenEmbedder()))
     out = broken.search_meetings("budget", mode="semantic")
-    assert out["mode"] == "text"  # fell back, and says so
-    assert "fell back to text search" in (out["note"] or "")
+    assert out["mode"] == "bm25"  # fell back, and says so
+    assert "fell back to BM25 lexical search" in (out["note"] or "")
+    assert out["results"][0]["match_type"] == "bm25"
     assert [r["session_id"] for r in out["results"]] == [budget.name]
 
 
@@ -241,7 +242,7 @@ def test_search_meetings_hybrid_falls_back_when_model_missing(demo_root):
     broken = OffAirMCPTools(
         root, index=SemanticSearchIndex(root, embedder=BrokenEmbedder()))
     out = broken.search_meetings("budget", mode="hybrid")
-    assert out["mode"] == "text"
+    assert out["mode"] == "bm25"
     assert [r["session_id"] for r in out["results"]] == [budget.name]
 
 
