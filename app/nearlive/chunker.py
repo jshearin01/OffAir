@@ -553,7 +553,11 @@ class ChunkedTranscriber:
         _write_chunk_wav(samples, rate, start, end, chunk_path)
         engine = self._get_engine()
         started = time.monotonic()
-        transcribe_kwargs: dict = {}
+        # Near-live chunks are not VAD-gated: the gate applies
+        # to whole-file transcription only (see
+        # app/transcription/vad.py), chunk behaviour is
+        # unchanged.
+        transcribe_kwargs: dict = {"use_vad": False}
         if self.is_cancelled is not None:
             transcribe_kwargs["is_cancelled"] = self.is_cancelled
         result = engine.transcribe_file(chunk_path, **transcribe_kwargs)
