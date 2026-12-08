@@ -1,17 +1,22 @@
-"""Chunked (near-live) transcription — PRD Phase 4.
+""""Chunked (near-live) transcription — PRD Phase 4.
 
-:class:`ChunkedTranscriber` slices audio into 20–30 s windows and
+:class:`ChunkedTranscriber` slices audio into windows and
 transcribes one window at a time with the Phase 2 engine, so a
 transcript grows progressively instead of appearing only at the
-end. Speaker labels are *provisional*: when mic + system chunk
-files are available they come from the Phase 3 simple mode
-(dual-channel energy); otherwise the label is ``"Provisional"``.
-A chunk's segments are offset to absolute session time before
-they are appended, and the 0.5 s overlap between consecutive
-chunks is de-duplicated (a segment whose start falls inside the
-previous chunk's overlap and whose text duplicates an already
-emitted segment is dropped), so no audio is transcribed twice and
-no word is lost at a boundary.
+end. Two window schemes exist: the original fixed windows
+(25 s, 0.5 s overlap) and pause-aware windows (see
+:func:`pause_aware_windows`: 3 s min / 6 s target / 14 s max,
+2 s overlap, cuts at pauses or quiet valleys where possible),
+selected by the ``nearlive_pause_chunking`` setting. Speaker
+labels are *provisional*: when mic + system chunk files are
+available they come from the Phase 3 simple mode (dual-channel
+energy); otherwise the label is ``"Provisional"``. A chunk's
+segments are offset to absolute session time before they are
+appended, and the overlap between consecutive chunks is
+de-duplicated (a segment whose start falls inside the previous
+chunk's overlap and whose text duplicates an already emitted
+segment is dropped), so no audio is transcribed twice and no
+word is lost at a boundary.
 
 Two entry points:
 
@@ -30,8 +35,10 @@ explicitly, and base keeps up with real time too (RTF ~0.135).
 """
 from __future__ import annotations
 
+import difflib
 import json
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -49,6 +56,29 @@ DEFAULT_CHUNK_SECONDS = 25.0
 DEFAULT_OVERLAP_SECONDS = 0.5
 MIN_CHUNK_SECONDS = 5.0
 MAX_CHUNK_SECONDS = 60.0
+# Pause-aware chunking (Dec 2026): window duration bounds and the
+# overlap between consecutive windows. The target is where a cut
+# is wanted; a qualifying pause/valley at or after the target (up
+# to the max) is taken as soon as it is observed, an early long
+# pause (a finished turn) may cut after the min, and with no
+# qualifying break by the max the cut falls back to the quietest
+# boundary within +/-2 s of the target, then to a hard cut at the
+# target. See pause_aware_windows().
+PAUSE_CHUNK_MIN_SECONDS = 3.0
+PAUSE_CHUNK_TARGET_SECONDS = 6.0
+PAUSE_CHUNK_MAX_SECONDS = 14.0
+PAUSE_CHUNK_OVERLAP_SECONDS = 2.0
+# A valley is >=160 ms at least 10 dB below the active level; a
+# pause is >=300 ms at least 20 dB below it and below -40 dBFS.
+# An early cut (before the target) needs a >=600 ms pause.
+_VALLEY_MIN_SECONDS = 0.16
+_VALLEY_DROP_DB = 10.0
+_PAUSE_MIN_SECONDS = 0.30
+_PAUSE_DROP_DB = 20.0
+_PAUSE_CEILING_DBFS = -40.0
+_EARLY_PAUSE_MIN_SECONDS = 0.60
+_QUIETEST_RADIUS_SECONDS = 2.0
+_FRAME_SECONDS = 0.02
 NEARLIVE_DEFAULT_MODEL = "tiny"
 PROVISIONAL_LABEL = "Provisional"
 
@@ -71,15 +101,33 @@ class ChunkResult:
 
 def split_wav_into_chunks(wav_path: str | Path, *,
                           chunk_seconds: float = DEFAULT_CHUNK_SECONDS,
-                          overlap_seconds: float = DEFAULT_OVERLAP_SECONDS
+                          overlap_seconds: float | None = None,
+                          pause_aware: bool = False
                           ) -> list[tuple[float, float]]:
     """[(start, end), ...] windows covering a WAV file.
 
-    Windows are ``chunk_seconds`` long, overlapping by
-    ``overlap_seconds``; the last window is shortened to the file
-    end (and dropped if it would be under 1 s and is not the only
-    window). Raises FileNotFoundError / ValueError for bad input.
+    Fixed mode: windows are ``chunk_seconds`` long, overlapping by
+    ``overlap_seconds`` (default 0.5 s); the last window is
+    shortened to the file end (and dropped if it would be under
+    1 s and is not the only window). Pause-aware mode
+    (``pause_aware=True``): :func:`pause_aware_windows` with the
+    3/6/14 s bounds and a 2 s overlap; ``chunk_seconds`` is
+    ignored. Raises FileNotFoundError / ValueError for bad input.
     """
+    if overlap_seconds is None:
+        overlap_seconds = (PAUSE_CHUNK_OVERLAP_SECONDS if pause_aware
+                           else DEFAULT_OVERLAP_SECONDS)
+    if pause_aware:
+        if not 0.0 <= overlap_seconds < PAUSE_CHUNK_MIN_SECONDS:
+            raise ValueError(
+                "overlap_seconds must be 0–"
+                f"{PAUSE_CHUNK_MIN_SECONDS} in pause-aware mode, "
+                f"got {overlap_seconds}")
+        samples, rate = load_wav_mono(wav_path)
+        if not len(samples) or not rate:
+            raise ValueError(f"No audio in {wav_path}")
+        return pause_aware_windows(
+            samples, rate, final=True, overlap_seconds=overlap_seconds)
     if not MIN_CHUNK_SECONDS <= chunk_seconds <= MAX_CHUNK_SECONDS:
         raise ValueError(
             f"chunk_seconds must be {MIN_CHUNK_SECONDS}–{MAX_CHUNK_SECONDS}, "
@@ -104,6 +152,168 @@ def split_wav_into_chunks(wav_path: str | Path, *,
     # by the previous window's overlap.
     if len(windows) > 1 and windows[-1][1] - windows[-1][0] < 1.0:
         windows.pop()
+    return windows
+
+def _frame_db(samples: np.ndarray, rate: int) -> np.ndarray:
+    """Per-20 ms-frame RMS level in dBFS (numpy only)."""
+    frame = max(1, int(round(_FRAME_SECONDS * rate)))
+    n = len(samples) // frame
+    if n == 0:
+        return np.empty(0, dtype=np.float64)
+    frames = np.asarray(samples[:n * frame], dtype=np.float64)
+    frames = frames.reshape(n, frame)
+    rms = np.sqrt(np.mean(frames * frames, axis=1))
+    return 20.0 * np.log10(rms + 1e-9)
+
+
+def _runs(mask: np.ndarray) -> list[tuple[int, int]]:
+    """[(start_frame, end_frame), ...] runs of True in ``mask``."""
+    if len(mask) == 0:
+        return []
+    edges = np.diff(np.concatenate(([0], mask.view(np.int8), [0])))
+    starts = np.flatnonzero(edges == 1)
+    ends = np.flatnonzero(edges == -1)
+    return list(zip(starts.tolist(), ends.tolist()))
+
+
+def _choose_pause_cut(samples: np.ndarray, rate: int, start: float,
+                      available_end: float, *, final: bool,
+                      min_seconds: float = PAUSE_CHUNK_MIN_SECONDS,
+                      target_seconds: float = PAUSE_CHUNK_TARGET_SECONDS,
+                      max_seconds: float = PAUSE_CHUNK_MAX_SECONDS
+                      ) -> float | None:
+    """End time of the next pause-aware window, or None to wait.
+
+    ``available_end`` is how much audio exists (the file end for a
+    finished recording, the snapshot end live). With ``final``
+    False a cut is returned only once it is *settled* — a
+    qualifying break has been observed, or the max window is fully
+    available so the quietest-boundary fallback can be decided —
+    so live windows never depend on poll timing. With ``final``
+    True the remaining audio is always covered: a tail no longer
+    than the max is one last window.
+    """
+    remaining = available_end - start
+    if remaining <= 0:
+        return None
+    if final and remaining <= max_seconds:
+        return round(available_end, 3)
+    if remaining < min_seconds:
+        return round(available_end, 3) if final else None
+    search_end = min(start + max_seconds, available_end)
+    i0 = max(0, int(start * rate))
+    i1 = min(len(samples), int(search_end * rate))
+    db = _frame_db(samples[i0:i1], rate)
+    if len(db) == 0:
+        return round(min(start + target_seconds, available_end), 3)
+    # Active level: the loud end of this window, robust to the
+    # pauses inside it. On near-silence every frame qualifies as a
+    # valley, which is fine — cutting silence anywhere loses
+    # nothing, and the earliest qualifying cut wins.
+    active = float(np.percentile(db, 90))
+    valley = db <= active - _VALLEY_DROP_DB
+    pause = db <= min(active - _PAUSE_DROP_DB, _PAUSE_CEILING_DBFS)
+    frame = _FRAME_SECONDS
+
+    def candidates(mask, min_run):
+        out = []
+        for a, b in _runs(mask):
+            if (b - a) * frame < min_run - 1e-9:
+                continue
+            run_start, run_end = start + a * frame, start + b * frame
+            # The cut sits inside the break, never before the min
+            # or after the max; a break straddling a bound is
+            # clipped to it.
+            lo = max(run_start, start + min_seconds)
+            hi = min(run_end, start + max_seconds)
+            if hi < lo:
+                continue
+            cut = min(max((run_start + run_end) / 2.0, lo), hi)
+            out.append((cut, run_start, run_end))
+        return out
+
+    breaks = candidates(valley, _VALLEY_MIN_SECONDS)
+    # 1. First qualifying break at/after the target (a pause is a
+    #    valley too, so this covers both; pauses are not waited
+    #    for past an earlier valley — that would trade seconds of
+    #    live latency for a marginally quieter cut).
+    for cut, run_start, run_end in breaks:
+        if cut >= start + target_seconds - 1e-9:
+            if not final and available_end < cut + _VALLEY_MIN_SECONDS / 2:
+                return None  # break not yet confirmed; wait a tick
+            return round(cut, 3)
+    # 2. An early long pause: a finished turn before the target.
+    early = [c for c in candidates(pause, _EARLY_PAUSE_MIN_SECONDS)
+             if c[0] < start + target_seconds]
+    if early:
+        cut = early[-1][0]
+        if not final and available_end < cut + _EARLY_PAUSE_MIN_SECONDS / 2:
+            return None
+        return round(cut, 3)
+    if not final and available_end < start + max_seconds - 1e-9:
+        return None  # a break may still arrive before the max
+    # 3. Quietest boundary within +/-2 s of the target: the frame
+    #    with the lowest smoothed level (160 ms mean), ties broken
+    #    toward the target. On constant-level audio this is the
+    #    target itself — the overlapped hard cut, last resort.
+    lo = max(min_seconds, target_seconds - _QUIETEST_RADIUS_SECONDS)
+    hi = min(max_seconds, target_seconds + _QUIETEST_RADIUS_SECONDS,
+             remaining)
+    f_lo, f_hi = int(lo / frame), max(int(lo / frame) + 1, int(hi / frame))
+    f_hi = min(f_hi, len(db))
+    if f_hi <= f_lo:
+        return round(start + min(target_seconds, remaining), 3)
+    width = max(1, int(round(_VALLEY_MIN_SECONDS / frame)))
+    smoothed = np.convolve(db, np.ones(width) / width, mode="same")
+    window = smoothed[f_lo:f_hi]
+    quietest = float(np.min(window))
+    near = np.flatnonzero(window <= quietest + 0.5) + f_lo
+    best = min(near.tolist(),
+               key=lambda f: abs(start + f * frame
+                                 - (start + target_seconds)))
+    return round(start + best * frame, 3)
+
+
+def pause_aware_windows(samples: np.ndarray, rate: int, *,
+                        start: float = 0.0,
+                        available_end: float | None = None,
+                        final: bool = True,
+                        min_seconds: float = PAUSE_CHUNK_MIN_SECONDS,
+                        target_seconds: float = PAUSE_CHUNK_TARGET_SECONDS,
+                        max_seconds: float = PAUSE_CHUNK_MAX_SECONDS,
+                        overlap_seconds: float = PAUSE_CHUNK_OVERLAP_SECONDS
+                        ) -> list[tuple[float, float]]:
+    """Pause/valley-aware [(start, end), ...] windows over samples.
+
+    Windows are ``min_seconds``–``max_seconds`` long (the final
+    tail may be shorter), consecutive windows overlap by
+    ``overlap_seconds``, and every cut prefers a pause, then a
+    >=160 ms valley >=10 dB below the active level, then the
+    quietest boundary within +/-2 s of the target cut, with a
+    hard cut at the target only when the audio gives no quieter
+    boundary. With ``final`` False only settled windows are
+    returned (see :func:`_choose_pause_cut`); the caller advances
+    its watermark to the last window's end and calls again with
+    ``start`` at watermark minus overlap when more audio exists.
+    """
+    if rate <= 0:
+        raise ValueError(f"sample rate must be positive, got {rate}")
+    duration = len(samples) / rate
+    end_limit = duration if available_end is None else min(
+        available_end, duration)
+    windows: list[tuple[float, float]] = []
+    cursor = float(start)
+    while cursor < end_limit - 1e-9:
+        cut = _choose_pause_cut(
+            samples, rate, cursor, end_limit, final=final,
+            min_seconds=min_seconds, target_seconds=target_seconds,
+            max_seconds=max_seconds)
+        if cut is None or cut <= cursor + 1e-9:
+            break
+        windows.append((round(cursor, 3), round(cut, 3)))
+        if cut >= end_limit - 1e-9:
+            break
+        cursor = max(cursor + 0.1, cut - overlap_seconds)
     return windows
 
 
@@ -162,7 +372,12 @@ def load_live_transcript(session_dir: str | Path) -> dict | None:
 
 
 class ChunkedTranscriber:
-    """Transcribe audio in 20–30 s windows, progressively.
+    """Transcribe audio in windows, progressively.
+
+    Fixed 25 s windows by default; with ``pause_chunking`` the
+    pause-aware 3/6/14 s windows (2 s overlap) instead — the
+    ``nearlive_pause_chunking`` setting. ``chunk_seconds`` only
+    applies to fixed mode.
 
     ``on_chunk`` is called after each window with the
     :class:`ChunkResult` (absolute timestamps); ``on_segment`` is
@@ -173,21 +388,31 @@ class ChunkedTranscriber:
     """
 
     def __init__(self, *, chunk_seconds: float = DEFAULT_CHUNK_SECONDS,
-                 overlap_seconds: float = DEFAULT_OVERLAP_SECONDS,
+                 overlap_seconds: float | None = None,
+                 pause_chunking: bool = False,
                  model: str = NEARLIVE_DEFAULT_MODEL,
                  engine: TranscriptionEngine | None = None,
+                 use_gpu: bool = True,
                  on_chunk=None, on_segment=None,
                  is_cancelled: Callable[[], bool] | None = None) -> None:
         if not MIN_CHUNK_SECONDS <= chunk_seconds <= MAX_CHUNK_SECONDS:
             raise ValueError(
                 f"chunk_seconds must be {MIN_CHUNK_SECONDS}–"
                 f"{MAX_CHUNK_SECONDS}, got {chunk_seconds}")
-        if not 0.0 <= overlap_seconds < chunk_seconds:
+        if overlap_seconds is None:
+            overlap_seconds = (PAUSE_CHUNK_OVERLAP_SECONDS
+                               if pause_chunking
+                               else DEFAULT_OVERLAP_SECONDS)
+        limit = (PAUSE_CHUNK_MIN_SECONDS if pause_chunking
+                 else chunk_seconds)
+        if not 0.0 <= overlap_seconds < limit:
             raise ValueError("overlap_seconds must be < chunk_seconds")
         self.chunk_seconds = chunk_seconds
         self.overlap_seconds = overlap_seconds
+        self.pause_chunking = bool(pause_chunking)
         self.model = model
         self._engine = engine
+        self.use_gpu = bool(use_gpu)
         self.on_chunk = on_chunk
         self.on_segment = on_segment
         # Passed through to the engine per chunk (see
@@ -231,7 +456,8 @@ class ChunkedTranscriber:
     # ------------------------------------------------------------ engine ---
     def _get_engine(self) -> TranscriptionEngine:
         if self._engine is None:
-            self._engine = TranscriptionEngine(model_size=self.model)
+            self._engine = TranscriptionEngine(
+                model_size=self.model, use_gpu=self.use_gpu)
         return self._engine
 
     def unload(self) -> None:
@@ -240,16 +466,78 @@ class ChunkedTranscriber:
             self._engine.unload()
 
     # --------------------------------------------------------- deduping ---
+    @staticmethod
+    def _norm_words(text: str) -> list[str]:
+        return re.sub(r"[^a-z0-9' ]", " ", text.lower()).split()
+
     def _append(self, segment: Segment) -> bool:
         """Append a segment unless it duplicates one already emitted.
 
-        A duplicate is a segment whose start (to 0.1 s) and text
-        match an earlier one — the overlap region's second copy.
-        Returns True if the segment was appended.
+        Three overlap defences, in order: an exact duplicate
+        (start to 0.1 s + text); a segment ending at or before the
+        watermark (its audio was fully inside the previous window,
+        so the previous copy is the record); and word stitching —
+        a segment starting before the watermark whose opening
+        words repeat the tail of what was already emitted has
+        those words trimmed (the 2 s pause-aware overlap routinely
+        re-emits the previous sentence with a shifted start, which
+        exact matching alone cannot catch). Returns True if the
+        (possibly trimmed) segment was appended.
         """
         key = (round(segment.start, 1), segment.text.strip())
         if key in self._seen:
             return False
+        if self.segments and segment.start < self._watermark - 0.05:
+            if segment.end <= self._watermark + 0.2:
+                return False
+            words = segment.text.split()
+            norm = self._norm_words(segment.text)
+            emitted: list[str] = []
+            for prev in self.segments[-4:]:
+                emitted.extend(self._norm_words(prev.text))
+            emitted = emitted[-60:]
+            trim = 0
+            for k in range(min(len(norm), len(emitted)), 1, -1):
+                if emitted[-k:] == norm[:k]:
+                    trim = k
+                    break
+            if not trim and segment.start <= self._watermark - max(
+                    0.75, self.overlap_seconds / 2):
+                # Fuzzy stitch: the overlap copy often differs by
+                # a word or two ("friday 7th november" vs "friday
+                # the 7th of november"), so exact suffix matching
+                # misses it. Chain matching blocks from this
+                # segment's opening to near the emitted tail's end
+                # and trim through the last one. Gated to segments
+                # starting well inside the overlap, so a genuinely
+                # new segment that merely resembles the previous
+                # one is never trimmed.
+                matcher = difflib.SequenceMatcher(
+                    None, emitted, norm, autojunk=False)
+                blocks = [(a, b, n) for a, b, n
+                          in matcher.get_matching_blocks() if n]
+                if blocks and blocks[0][1] <= 3 and blocks[0][2] >= 2:
+                    matched = 0
+                    last_end = 0
+                    for a, b, n in blocks:
+                        if b > last_end + 3:
+                            break
+                        matched += n
+                        last_end = b + n
+                        if a + n >= len(emitted) - 2 and matched >= 4:
+                            trim = last_end
+            if trim >= len(words):
+                return False
+            if trim:
+                span = segment.end - segment.start
+                segment = Segment(
+                    start=segment.start + span * trim / len(words),
+                    end=segment.end,
+                    text=" ".join(words[trim:]),
+                    speaker=segment.speaker)
+                key = (round(segment.start, 1), segment.text.strip())
+                if key in self._seen:
+                    return False
         self._seen.add(key)
         self.segments.append(segment)
         if self.on_segment is not None:
@@ -268,7 +556,11 @@ class ChunkedTranscriber:
         _write_chunk_wav(samples, rate, start, end, chunk_path)
         engine = self._get_engine()
         started = time.monotonic()
-        transcribe_kwargs: dict = {}
+        # Near-live chunks are not VAD-gated: the gate applies
+        # to whole-file transcription only (see
+        # app/transcription/vad.py), chunk behaviour is
+        # unchanged.
+        transcribe_kwargs: dict = {"use_vad": False}
         if self.is_cancelled is not None:
             transcribe_kwargs["is_cancelled"] = self.is_cancelled
         result = engine.transcribe_file(chunk_path, **transcribe_kwargs)
@@ -315,9 +607,14 @@ class ChunkedTranscriber:
         if mic_path is not None and system_path is not None:
             mic_samples, mic_rate = load_wav_mono(mic_path)
             sys_samples, sys_rate = load_wav_mono(system_path)
-        windows = split_wav_into_chunks(
-            wav_path, chunk_seconds=self.chunk_seconds,
-            overlap_seconds=self.overlap_seconds)
+        if self.pause_chunking:
+            windows = pause_aware_windows(
+                samples, rate, final=True,
+                overlap_seconds=self.overlap_seconds)
+        else:
+            windows = split_wav_into_chunks(
+                wav_path, chunk_seconds=self.chunk_seconds,
+                overlap_seconds=self.overlap_seconds)
         work = Path(work_dir) if work_dir else wav_path.parent / "nearlive-chunks"
         work.mkdir(parents=True, exist_ok=True)
         results: list[ChunkResult] = []
@@ -359,14 +656,23 @@ class ChunkedTranscriber:
         # the audio between the watermark and the next window start.
         # Only *full* windows are transcribed live — a partial tail
         # is left for the next call (or for process_file at stop).
-        step = self.chunk_seconds - self.overlap_seconds
         anchor = max(0.0, self._watermark - self.overlap_seconds)
-        due: list[tuple[float, float]] = []
-        start = anchor
-        while start + self.chunk_seconds <= duration + 1e-6:
-            due.append((round(start, 3),
-                        round(start + self.chunk_seconds, 3)))
-            start += step
+        if self.pause_chunking:
+            # Only settled windows: a cut at an observed break, or
+            # the quietest-boundary fallback once the max window
+            # is fully available. Anything else waits for the
+            # next poll, so windows do not depend on poll timing.
+            due = pause_aware_windows(
+                samples, rate, start=anchor, available_end=duration,
+                final=False, overlap_seconds=self.overlap_seconds)
+        else:
+            step = self.chunk_seconds - self.overlap_seconds
+            due = []
+            start = anchor
+            while start + self.chunk_seconds <= duration + 1e-6:
+                due.append((round(start, 3),
+                            round(start + self.chunk_seconds, 3)))
+                start += step
         if not due:
             return []
         mic_samples = sys_samples = None

@@ -577,9 +577,9 @@ def test_live_download_status_shown_when_model_uncached(
         win._live_engine = _FakeChunkEngine()
         win._start_live_transcription()
         label = win.nearlive_label.text()
-        assert "Downloading Whisper base" in label
-        assert "(~142 MB)" in label
+        assert "Getting transcription ready" in label
         assert "first run only" in label
+        assert "Whisper" not in label
     finally:
         win._live_timer.stop()
         win.close()
@@ -1436,10 +1436,11 @@ class _RecordingChunker:
 
 
 def test_manual_nearlive_uses_configured_model(qapp, tmp_path, monkeypatch):
-    # Nov 20 2026, Item 7: the manual near-live run, its status
-    # strings and the Record view's active-model line all name the
-    # model actually in use — the configured one, never a hard-coded
-    # tiny. Fake chunker only; no model is downloaded.
+    # Nov 20 2026, Item 7: the manual near-live run uses the model
+    # actually configured, never a hard-coded tiny. Dec 2026 UX
+    # round: the visible lines are plain language (Draft
+    # transcription); the model name lives in the list tooltip.
+    # Fake chunker only; no model is downloaded.
     import app.ui.main_window as mw
 
     monkeypatch.setattr(mw, "ChunkedTranscriber", _RecordingChunker)
@@ -1450,15 +1451,16 @@ def test_manual_nearlive_uses_configured_model(qapp, tmp_path, monkeypatch):
         # Fresh install default: base.
         assert win._configured_model() == "base"
         assert (win.live_model_label.text()
-                .startswith("Transcribing with Whisper base"))
-        assert "provisional" in win.live_model_label.text()
+                .startswith("Draft transcription"))
+        assert "not final yet" in win.live_model_label.text()
         assert "Whisper base" in win.nearlive_list.toolTip()
         win.on_nearlive()
         qapp.processEvents()
-        assert "Whisper base" in win.nearlive_label.text()
+        assert "Whisper" not in win.nearlive_label.text()
         assert _wait_until(qapp, lambda: not win._nearlive_running)
         assert _RecordingChunker.instances[-1].model == "base"
-        assert "Whisper base" in win.nearlive_label.text()
+        assert "Done" in win.nearlive_label.text()
+        assert "Whisper" not in win.nearlive_label.text()
         # Switch the configured model to small: the worker, the
         # status strings and the active-model line all follow.
         win.model_combo.setCurrentIndex(
@@ -1466,13 +1468,14 @@ def test_manual_nearlive_uses_configured_model(qapp, tmp_path, monkeypatch):
         qapp.processEvents()
         assert win._configured_model() == "small"
         assert (win.live_model_label.text()
-                .startswith("Transcribing with Whisper small"))
+                .startswith("Draft transcription"))
         assert "Whisper small" in win.nearlive_list.toolTip()
         win.on_nearlive()
         qapp.processEvents()
-        assert "Whisper small" in win.nearlive_label.text()
+        assert "Whisper" not in win.nearlive_label.text()
         assert _wait_until(qapp, lambda: not win._nearlive_running)
         assert _RecordingChunker.instances[-1].model == "small"
-        assert "Whisper small" in win.nearlive_label.text()
+        assert "Done" in win.nearlive_label.text()
+        assert "Whisper" not in win.nearlive_label.text()
     finally:
         win.close()

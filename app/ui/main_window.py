@@ -90,6 +90,7 @@ from app.speakers.session import (
 from app.storage.bookmarks import add_bookmark, list_bookmarks
 from app.storage.browser import (
     format_local_time,
+    humanize_speaker_labels,
     hybrid_search,
     library_row_lines,
     list_session_summaries,
@@ -329,11 +330,13 @@ if QT_AVAILABLE:
             self.session_dir = session_dir
             self.model_size = model_size
             self.is_cancelled = is_cancelled
+            self.use_gpu = True  # set from config after construction
 
         def run(self) -> None:
             engine = None
             try:
-                engine = TranscriptionEngine(model_size=self.model_size)
+                engine = TranscriptionEngine(
+                    model_size=self.model_size, use_gpu=self.use_gpu)
 
                 def on_progress(frac: float, elapsed: float,
                                 remaining: float | None) -> None:
@@ -525,6 +528,7 @@ if QT_AVAILABLE:
             self.sherpa_model_dir = sherpa_model_dir
             self.sherpa_expected_speakers = sherpa_expected_speakers
             self.sherpa_clustering_threshold = sherpa_clustering_threshold
+            self.use_gpu = True  # set from config after construction
 
         def run(self) -> None:
             try:
@@ -540,6 +544,7 @@ if QT_AVAILABLE:
                     sherpa_expected_speakers=self.sherpa_expected_speakers,
                     sherpa_clustering_threshold=(
                         self.sherpa_clustering_threshold),
+                    use_gpu=self.use_gpu,
                     progress_callback=on_progress)
             except Exception as exc:  # noqa: BLE001 — surfaced to the UI
                 logger.exception("Diarization failed")
@@ -586,6 +591,7 @@ if QT_AVAILABLE:
             self.db_path = db_path
             self.embedding_backend = embedding_backend
             self.auto_identify = auto_identify
+            self.use_gpu = True  # set from config after construction
             self.suggestions: list = []
             self.auto_result: dict | None = None
 
@@ -594,7 +600,8 @@ if QT_AVAILABLE:
                 from app.speakers.embeddings import get_extractor
                 db = SpeakerDatabase(self.db_path)
                 try:
-                    extractor = get_extractor(self.embedding_backend)
+                    extractor = get_extractor(
+                        self.embedding_backend, use_gpu=self.use_gpu)
                     self.suggestions = suggest_for_session(
                         self.session_dir, db, extractor=extractor)
                     write_suggestions(self.session_dir, self.suggestions)
@@ -651,7 +658,8 @@ if QT_AVAILABLE:
     class _NearLiveWorker(QObject):
         """Chunked (near-live) transcription off the UI thread (Phase 4).
 
-        Processes the loaded session's combined.wav in 25 s windows
+        Processes the loaded session's combined.wav in windows
+        (fixed 25 s, or pause-aware when that setting is on)
         with the configured Whisper model and reports each chunk as
         it finishes, so the near-live pane grows progressively.
         This is the post-stop simulation path; the same chunker
@@ -663,10 +671,13 @@ if QT_AVAILABLE:
         finished = pyqtSignal(dict)
         error = pyqtSignal(str)
 
-        def __init__(self, session_dir: Path, model_size: str) -> None:
+        def __init__(self, session_dir: Path, model_size: str,
+                     pause_chunking: bool = False) -> None:
             super().__init__()
             self.session_dir = session_dir
             self.model_size = model_size
+            self.pause_chunking = pause_chunking
+            self.use_gpu = True  # set from config after construction
             self.segments: list = []
 
         def run(self) -> None:
@@ -689,7 +700,9 @@ if QT_AVAILABLE:
                         f"{chunk.end:.0f}s]: {len(chunk.segments)} segments")
 
                 chunker = ChunkedTranscriber(
-                    model=self.model_size, on_chunk=on_chunk)
+                    model=self.model_size, on_chunk=on_chunk,
+                    pause_chunking=self.pause_chunking,
+                    use_gpu=self.use_gpu)
                 chunks = chunker.process_file(
                     audio,
                     mic_path=self.session_dir / "mic.wav",
@@ -940,19 +953,17 @@ _TARGET_SESSION_WAIT_SECONDS = 5.0
 #: Poll interval while waiting for the target session (seconds).
 _TARGET_SESSION_POLL_SECONDS = 0.5
 
-#: Hint under the near-live pane (restored when a new session loads,
+#: Hint under the live pane (restored when a new session loads,
 #: so a previous run's "Done: …" line never claims to be about the
-#: newly loaded session). Names the model actually in use — built
-#: by :meth:`MainWindow._nearlive_hint_text`, never hard-coded:
-#: the manual path and the live path share the configured model
-#: (Nov 20 2026, Item 7).
-def _nearlive_hint_text(model: str) -> str:
+#: newly loaded session). Plain language only: no model names, no
+#: chunk sizes — the technical detail lives in Settings and Help.
+def _nearlive_hint_text() -> str:
     return (
-        "Live transcription runs during recording in 25 s windows with "
-        f"Whisper {model}, and the pane fills as chunks land; "
-        "labels are provisional (simple You/Remote when both tracks "
-        "exist). The button below re-runs chunked transcription on a "
-        f"finished session with Whisper {model}.")
+        "While you record, this pane fills in with what is being "
+        "said, a few seconds at a time. Speaker names here are "
+        "drafts — they are confirmed when the recording is "
+        "processed. To transcribe a finished recording again, "
+        "use the button below.")
 
 
 #: Spoken-side-only wording for dictation (verbatim, wherever it
@@ -962,26 +973,95 @@ DICTATION_NOTE_TEXT = (
     "the microphone. It does not capture the other side of a "
     "conversation.")
 
+#: Short always-visible hint under the Record/Dictation row, so
+#: the button is explained even when dictation is off (the full
+#: note above replaces it while dictation is on).
+DICTATION_SHORT_TEXT = (
+    "Dictation records only your microphone — not the other "
+    "side of a call.")
+
 #: Consent note for scheduled recordings (Nov 22 2026): shown
 #: under the schedule form, in docs/SCHEDULED_RECORDING.md, and in
 #: the MCP schedule_recording description. Scheduled auto-start
 #: does NOT trigger Teams' own recording banner — the same stance
-#: as the auto-detect consent note. Kept to two lines at card
-#: width so the left column still fits the 1280x800 geometry
-#: audit; the "only while OffAir is running" limit is in the
-#: docs and the list tooltip.
+#: as the auto-detect consent note. The note names the two limits
+#: that matter before scheduling: the banner, and that OffAir
+#: must be open for the schedule to fire.
 SCHEDULE_CONSENT_NOTE = (
     "Starts automatically and does not trigger Teams' recording "
-    "banner — tell participants you are recording.")
+    "banner — tell participants you are recording. Only runs "
+    "while OffAir is open.")
 
 #: Button label for the enterprise cleanup: the text-leaves-machine
 #: warning is part of the label itself, not hidden in a tooltip.
 ENTERPRISE_BUTTON_TEXT = (
-    "Enterprise-clean — transcript text leaves this machine")
+    "Clean up with cloud AI (text leaves this machine)")
+
+#: Plain-language tooltip per nav row (Dec 2026 UX round, m6).
+_NAV_TOOLTIPS = {
+    "Record": "Record a meeting and watch the draft transcript.",
+    "Schedules": "Recordings that start on their own at a set time.",
+    "Library": "Every recording, newest first — search and open.",
+    "Calendar": "Recordings by day — click one to open it.",
+    "Session": "The open recording — transcript, speakers, and processing.",
+    "People": "People OffAir has learned to recognise.",
+    "Settings": "Recording, transcription, and privacy settings.",
+    "MCP setup": "Let other apps (like an AI assistant) control OffAir.",
+    "Help": "How OffAir works, and keyboard shortcuts.",
+}
+
+#: Neutral header-pill line per view, shown when nothing is
+#: recording (Dec 2026 UX round, m1): arriving at a view replaces
+#: stale action feedback in the pill with the view's own line.
+#: While recording or paused the pill keeps the live status.
+_VIEW_PILL_TEXT = {
+    "Record": "Ready to record.",
+    "Schedules": "Scheduled recordings.",
+    "Library": "Your recordings.",
+    "Calendar": "Recordings by day.",
+    "Session": "The open recording.",
+    "People": "People OffAir recognises.",
+    "Settings": "Settings.",
+    "MCP setup": "Connect other apps to OffAir.",
+    "Help": "Help and shortcuts.",
+}
 
 #: Short diarization-mode names for the live status line.
 _DIARIZATION_SHORT_LABELS = {
     "simple": "Simple", "full": "Full", "sherpa": "Sherpa"}
+
+
+def _speaker_letter(label: str) -> str:
+    """Human name for a diarization label: ``SPEAKER_00`` → "Speaker A".
+
+    Used only for display (rows, status lines); the label itself
+    stays in UserRole/data. Only ``SPEAKER_``-prefixed labels are
+    mapped — a real name is returned unchanged.
+    """
+    text = str(label)
+    if not text.startswith("SPEAKER_"):
+        return text
+    try:
+        number = int(text.rsplit("_", 1)[1])
+    except (ValueError, IndexError):
+        return text
+    if 0 <= number < 26:
+        return f"Speaker {chr(ord('A') + number)}"
+    return text
+
+
+def _draft_speaker_name(speaker) -> str:
+    """Plain speaker name for a draft (live) transcript line.
+
+    The live chunker labels unidentified voices "Provisional" and
+    diarization labels look like ``SPEAKER_00`` — neither is
+    language for the user. Unknown voices read "Unknown speaker";
+    a real name passes through unchanged.
+    """
+    name = str(speaker or "").strip()
+    if not name or name == "Provisional":
+        return "Unknown speaker"
+    return _speaker_letter(name)
 
 
 def _format_mmss(seconds: float) -> str:
@@ -1038,9 +1118,8 @@ ONBOARDING_TEXT = (
     "opt in to a feature that says so (enterprise cleanup sends "
     "transcript text only, and only when you enable it in "
     "Settings).\n\n"
-    "First run only: the Whisper base model (~142 MB) and the "
-    "sherpa diarization models (~33 MB) download once, then work "
-    "offline.\n\n"
+    "First run only: the transcription and speaker-labelling "
+    "models (~175 MB total) download once, then work offline.\n\n"
     "You can read this again any time in Help → Getting started.")
 
 
@@ -1179,6 +1258,23 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
             "mode. The list refreshes when you open it.")
         self._manual_process_name: str | None = None
         self._picker_last_exe: str | None = None
+        # Empty-picker guidance (UX critique C1): when no app is
+        # playing sound, the picker alone says nothing about what
+        # to do next. This hint + Refresh button say it — the
+        # hint is shown/hidden by _update_app_picker_hint, which
+        # _refresh_app_picker calls on every rebuild.
+        self.app_picker_hint_label = QLabel(
+            "No app is playing sound right now. Start your meeting "
+            "app and join the call, then pick it here — or press "
+            "Record to capture everything you hear.")
+        self.app_picker_hint_label.setObjectName("hint")
+        self.app_picker_hint_label.setWordWrap(True)
+        self.app_picker_hint_label.setVisible(False)
+        self.app_picker_refresh_btn = QPushButton("Refresh")
+        self.app_picker_refresh_btn.setToolTip(
+            "Look again for apps playing sound right now.")
+        self.app_picker_refresh_btn.clicked.connect(
+            self._refresh_app_picker)
         # Capture mode has ONE editor after the Nov 20 2026
         # simplification: the Settings dialog's 3-option combo.
         # The Record view's 2-option combo is gone; the mode
@@ -1246,10 +1342,10 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         self.dictation_btn.setMinimumHeight(48)
         self.dictation_btn.setToolTip(
             "Dictation — mic only. " + DICTATION_NOTE_TEXT)
-        self.dictation_note_label = QLabel(DICTATION_NOTE_TEXT)
+        self.dictation_note_label = QLabel(DICTATION_SHORT_TEXT)
         self.dictation_note_label.setObjectName("hint")
         self.dictation_note_label.setWordWrap(True)
-        self.dictation_note_label.setVisible(False)
+        self.dictation_note_label.setVisible(True)
         # A second label instance for the Session view — one
         # widget cannot live in two layouts at once.
         self.session_dictation_note_label = QLabel(DICTATION_NOTE_TEXT)
@@ -1276,6 +1372,14 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
             "stay visible for a week.")
         self.schedule_list.itemSelectionChanged.connect(
             self._update_schedule_action_buttons)
+        # Selection hint (Dec 2026 UX round, M14): the Cancel and
+        # Delete buttons below do nothing until a row is picked —
+        # the hint says so, instead of leaving them looking dead.
+        self.schedule_selection_hint_label = QLabel(
+            "Select a scheduled recording to cancel or delete it. "
+            "Only upcoming recordings can be cancelled.")
+        self.schedule_selection_hint_label.setObjectName("hint")
+        self.schedule_selection_hint_label.setWordWrap(True)
         self.schedule_delete_shortcut = QShortcut(
             QKeySequence(Qt.Key.Key_Delete), self.schedule_list)
         self.schedule_delete_shortcut.setContext(
@@ -1284,10 +1388,12 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
             self._on_schedule_delete)
         self.schedule_datetime = QDateTimeEdit()
         self.schedule_datetime.setCalendarPopup(True)
-        # Short format (no year — the popup shows it): the
-        # datetime edit shares a row with the app combo, so the
-        # full "ddd MMM d yyyy, HH:mm" text would clip.
-        self.schedule_datetime.setDisplayFormat("ddd d MMM HH:mm")
+        # Year included (Dec 2026 UX round, M14): without it a
+        # December date picked for January reads as this year.
+        # The reserved width keeps the calendar button inside the
+        # card at 1280x800.
+        self.schedule_datetime.setDisplayFormat("ddd d MMM yyyy, HH:mm")
+        self.schedule_datetime.setMinimumWidth(225)
         self.schedule_datetime.setDateTime(
             QDateTime.currentDateTime().addSecs(3600))
         self.schedule_datetime.setToolTip(
@@ -1345,8 +1451,8 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         self.cancel_transcribe_btn = QPushButton("Cancel")
         self.cancel_transcribe_btn.setEnabled(False)
         self.cancel_transcribe_btn.setToolTip(
-            "Stop transcription now — partial segments are discarded "
-            "and no transcript.json is written.")
+            "Stop transcription now — partial lines are discarded "
+            "and no transcript is written.")
         self.transcribe_progress = QProgressBar()
         self.transcribe_progress.setRange(0, 100)
         self.transcribe_progress.setValue(0)
@@ -1483,7 +1589,7 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         self.min_speakers_edit.setPlaceholderText("Min speakers (optional, 1–10)")
         self.max_speakers_edit = QLineEdit()
         self.max_speakers_edit.setPlaceholderText("Max speakers (optional, 1–10)")
-        self.diarize_btn = QPushButton("Diarize session")
+        self.diarize_btn = QPushButton("Label speakers in this recording")
         self.diarize_btn.setEnabled(False)
         self.diarize_progress = QProgressBar()
         self.diarize_progress.setRange(0, 100)
@@ -1501,9 +1607,9 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         self.known_speakers_list.setHorizontalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.known_speakers_list.setToolTip(
-            "Speakers learned in earlier calls (speakers.db). "
-            "Select one to play a voice sample or rename it; "
-            "double-click to rename.")
+            "People OffAir has learned to recognise. Select one, "
+            "then use the buttons below — Open person page to see "
+            "their meetings, or double-click to rename.")
         # Minimum height for 3 full rows at 1280x800: without it the
         # layout squeezes the lists and the 3rd row is cut mid-glyph.
         # Rows are ~40 px tall (13 px font + 8 px item padding top
@@ -1527,6 +1633,16 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
             "to Confirm or Correct it. Double-click to hear a voice "
             "sample of that speaker.")
         self.suggestions_list.setMinimumHeight(132)
+        # Status line under the suggestions list (Dec 2026 UX round,
+        # C4): the list alone gave no next action. This label
+        # carries the instruction + count, kept current by
+        # _update_suggestion_status.
+        self.suggestion_status_label = QLabel(
+            "No suggestions yet — they appear automatically after "
+            "a recording is processed, or press “Suggest speakers "
+            "for session”.")
+        self.suggestion_status_label.setObjectName("hint")
+        self.suggestion_status_label.setWordWrap(True)
         self.play_suggestion_btn = QPushButton("▶  Play sample")
         self.play_suggestion_btn.setToolTip(
             "Play a voice sample of the selected suggestion, so you "
@@ -1549,11 +1665,16 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         # the live objects above, regenerated by Suggest.
         self._suggestion_dicts: list[dict] = []
         self.nearlive_list = QListWidget()
+        self.nearlive_list.setWordWrap(True)
         self.nearlive_list.setHorizontalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.nearlive_btn = QPushButton(
-            "Run near-live (chunked) on session")
+            "Re-transcribe this recording (draft)")
         self.nearlive_btn.setEnabled(False)
+        self.nearlive_btn.setToolTip(
+            "Transcribe this finished recording again from its "
+            "audio, as a draft. The saved transcript is not "
+            "changed.")
         self.nearlive_progress = QProgressBar()
         self.nearlive_progress.setRange(0, 100)
         self.nearlive_progress.setValue(0)
@@ -1575,8 +1696,11 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         self._nearlive_thread: QThread | None = None
         self._nearlive_worker: _NearLiveWorker | None = None
         # Phase 5 — LLM export, local LLM summary, browser, settings.
-        self.export_btn = QPushButton("Export session as LLM Markdown")
+        self.export_btn = QPushButton("Export transcript as Markdown")
         self.export_btn.setEnabled(False)
+        self.export_btn.setToolTip(
+            "Write this recording's transcript as a Markdown file "
+            "you can paste into an AI tool.")
         self.export_btn.setObjectName("primaryButton")
         self.export_label = QLabel("")
         self.summarize_btn = QPushButton(
@@ -1591,10 +1715,18 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         self._summarize_thread: QThread | None = None
         self._summarize_worker: _SummarizeWorker | None = None
         self.settings_btn = QPushButton("Settings")
-        self.browser_btn = QPushButton("Search")
+        # The header Settings button is gone (Dec 2026 UX round):
+        # Settings is one entry point — the nav row — and a second
+        # header button duplicated it. The widget and its
+        # connection stay (tests reference settings_btn; the
+        # dialog still opens from the nav), hidden from the
+        # header layout below.
+        self.settings_btn.setVisible(False)
+        self.browser_btn = QPushButton("Search transcripts")
         self.browser_btn.setToolTip(
-            "Search recordings — sessions, transcripts and speakers, "
-            "by exact words or by meaning.")
+            "Search what was said in your recordings — by exact "
+            "words or by meaning. The Library search box filters "
+            "the recording list instead.")
         # Session chooser + loaded-session line (Nov 10 2026): every
         # Process action works on the session picked here (default:
         # the newest), never on an implicit most-recent session. The
@@ -1618,9 +1750,9 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         for value in SOURCES:
             self.session_source_combo.addItem(SOURCE_LABELS[value], value)
         self.session_source_combo.setToolTip(
-            "What this session is a recording of. Correct it here "
-            "when detection got it wrong — the change is saved to "
-            "the session's metadata.json immediately.")
+            "What this recording is of. Correct it here when "
+            "detection got it wrong — the change is saved with "
+            "the recording immediately.")
         self.session_source_combo.currentIndexChanged.connect(
             self._on_session_source_changed)
         self.session_source_detail_edit = QLineEdit()
@@ -1679,23 +1811,25 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
             self.transcript_view_combo.addItem(
                 TRANSCRIPT_VARIANT_LABELS[_variant], _variant)
         self.transcript_view_combo.setToolTip(
-            "Original shows the verbatim transcript; Cleaned shows "
-            "the rule-cleaned version (fillers removed, names "
-            "corrected, repeats kept verbatim). The verbatim "
-            "transcript is never changed.")
-        self.reclean_btn = QPushButton("Re-clean transcript")
+            "Original shows the transcript as spoken; Cleaned up "
+            "shows the version with fillers removed and names "
+            "corrected. The as-spoken transcript is never changed.")
+        self.reclean_btn = QPushButton("Clean up transcript")
         self.reclean_btn.setEnabled(False)
         self.reclean_btn.setToolTip(
-            "Re-run the rule cleanup on the verbatim transcript "
-            "(e.g. after a rename, or after editing the names "
-            "dictionary). The verbatim transcript is untouched.")
-        self.polish_btn = QPushButton("Polish with local LLM")
+            "Re-run the cleanup on the as-spoken transcript "
+            "(e.g. after a rename). Removes fillers and fixes "
+            "names; repeats are kept as spoken. The as-spoken "
+            "transcript is untouched, and nothing leaves this "
+            "machine.")
+        self.polish_btn = QPushButton("Polish with on-device AI")
         self.polish_btn.setEnabled(False)
         self.polish_btn.setToolTip(
-            "AI-rewrite the cleaned transcript with the local LLM "
-            "(Ollama) into transcript-polished.md, clearly marked "
-            "as an AI rewrite. Needs Ollama running; the verbatim "
-            "and rule-cleaned transcripts stay in place.")
+            "AI-rewrite the cleaned-up transcript with the "
+            "on-device AI, saved as a separate version clearly "
+            "marked as an AI rewrite. Nothing leaves this "
+            "machine. The as-spoken and cleaned-up versions stay "
+            "in place.")
         self.cleanup_label = QLabel("")
         self.cleanup_label.setWordWrap(True)
         # Enterprise cleanup (Nov 21 2026): the button label itself
@@ -1707,14 +1841,19 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
             "Clean the transcript with the Claude Code CLI "
             "(`claude -p`). Only the transcript TEXT is sent — "
             "audio never leaves this machine. Opt-in: enable it "
-            "in Settings first. The verbatim transcript is never "
+            "in Settings first. The as-spoken transcript is never "
             "changed; the result is a separate, clearly labelled "
-            "file.")
+            "version.")
         self.enterprise_cancel_btn = QPushButton("Cancel")
         self.enterprise_cancel_btn.setEnabled(False)
+        # Hidden unless enterprise cleanup is actually running
+        # (Dec 2026 UX round, m6): a greyed Cancel beside a
+        # greyed cloud-AI button read as a second dead action.
+        # _update_buttons toggles visibility with the running flag.
+        self.enterprise_cancel_btn.setVisible(False)
         self.enterprise_cancel_btn.setToolTip(
-            "Stop the enterprise cleanup now — no artifact is "
-            "written.")
+            "Stop the cloud AI cleanup now — no cleaned-up "
+            "version is written.")
         self._enterprise_running = False
         self._enterprise_thread: QThread | None = None
         self._enterprise_worker: _EnterpriseCleanupWorker | None = None
@@ -1803,7 +1942,6 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         header_layout.addStretch(1)
         header_layout.addWidget(self.status_label)
         header_layout.addWidget(self.elapsed_label)
-        header_layout.addWidget(self.settings_btn)
         header_layout.addWidget(self.browser_btn)
         layout.addWidget(header)
 
@@ -1832,10 +1970,13 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         # The nav rows are the view names, in stack order — one row
         # per view, every row selectable (Nov 20 2026: the "More"
         # section header is gone, so MCP setup and Help are rows
-        # like the rest).
+        # like the rest). Each row's tooltip says what the view is
+        # for in plain words (Dec 2026 UX round, m6): "Session"
+        # alone does not explain itself.
         for _name in VIEW_NAMES:
             _item = QListWidgetItem(_name)
             _item.setData(Qt.ItemDataRole.UserRole, _name)
+            _item.setToolTip(_NAV_TOOLTIPS.get(_name, ""))
             self.nav_list.addItem(_item)
         body.addWidget(self.nav_list)
 
@@ -1953,8 +2094,7 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         self._update_diarize_mode_ui()
         self._update_buttons()
         self._show_empty_states()
-        self.statusBar().showMessage(
-            f"Output: {self.config.output_root}")
+        self.statusBar().showMessage("Ready.")
         # Auto-detect (opt-in, default off): start the watcher after
         # the window loads when the setting is on.
         self._apply_auto_detect_setting()
@@ -2020,8 +2160,10 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
             return
         if result["files_deleted"]:
             freed_mb = result["bytes_freed"] / (1024 * 1024)
+            deleted = result["files_deleted"]
             self.statusBar().showMessage(
-                f"Deleted {result['files_deleted']} old audio file(s) "
+                f"Deleted {deleted} old audio "
+                f"file{'s' if deleted != 1 else ''} "
                 f"({freed_mb:.0f} MB freed) — transcripts kept.")
 
     # ------------------------------------------------------------ devices ---
@@ -2097,6 +2239,31 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         if not info.loopback_devices:
             self.loopback_combo.addItem("(no system audio found)", None)
             self.loopback_combo.setToolTip(loopback_empty_message(info))
+        # The devices hint says what to do about a missing device
+        # (Dec 2026 UX round, M11): the placeholder alone gave no
+        # next step. When both are present the hint keeps its
+        # standing per-launch-pick wording.
+        hint = getattr(self, "devices_hint", None)
+        if hint is not None:
+            missing = []
+            if not info.microphones:
+                missing.append("no microphone was found — check one "
+                               "is plugged in, then press Refresh "
+                               "devices")
+            if not info.loopback_devices:
+                missing.append("no system-audio device was found — "
+                               "recording will be microphone-only "
+                               "until one appears")
+            if missing:
+                hint.setText(
+                    "Pick devices for this launch — the choice is "
+                    "not saved. " + "; ".join(missing) + ".")
+            else:
+                hint.setText(
+                    "Pick devices for this launch — the choice is "
+                    "not saved, so pick again next time you open "
+                    "OffAir. If you pick nothing, the defaults are "
+                    "used.")
         default_mic = default_microphone()
         default_loop = default_loopback()
         if default_mic is not None:
@@ -2215,7 +2382,26 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
             self._picker_last_exe = self.selected_process_name()
         finally:
             self.process_combo.blockSignals(False)
+        self._update_app_picker_hint()
         self._update_capture_mode_ui()
+
+    def _update_app_picker_hint(self) -> None:
+        """Show the empty-picker guidance only when it applies.
+
+        Visible when the picker holds no real app (the placeholder
+        row or "Other app…" only) and dictation is off — dictation
+        hides the picker entirely, so the hint would point at
+        nothing. Hidden while recording: the picker no longer
+        decides anything then.
+        """
+        hint = getattr(self, "app_picker_hint_label", None)
+        if hint is None:
+            return
+        has_app = self.selected_process_name() is not None
+        recording = self.capture is not None
+        hint.setVisible(
+            not has_app and not recording
+            and not self.dictation_btn.isChecked())
 
     def _picker_index_for(self, exe_name: str | None) -> int | None:
         """Index of the picker row for ``exe_name``, or None."""
@@ -2273,6 +2459,7 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         else:
             self._picker_last_exe = (
                 data if isinstance(data, str) else None)
+        self._update_app_picker_hint()
         self._update_capture_mode_ui()
 
     # -------------------------------------------------- pre-roll (Nov 21) --
@@ -2489,12 +2676,27 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
                     (session_dir,) if session_dir else ()))
             threshold = _format_bytes(
                 self.config.disk_warning_threshold_bytes)
+            prunable_files = scan['files_prunable']
+            prunable_sessions = scan['sessions_prunable']
+            hours = f"{self.config.audio_retention_hours:g}"
+            if prunable_files:
+                retention_text = (
+                    f"Audio older than {hours} hours is "
+                    "deleted automatically; transcripts are kept. "
+                    f"{_format_bytes(scan['bytes_prunable'])} of old "
+                    f"audio in {prunable_files} "
+                    f"file{'s' if prunable_files != 1 else ''} from "
+                    f"{prunable_sessions} recording"
+                    f"{'s' if prunable_sessions != 1 else ''} "
+                    "is due for deletion.")
+            else:
+                retention_text = (
+                    f"Audio older than {hours} hours is "
+                    "deleted automatically; transcripts are kept. "
+                    "No old audio is due for deletion.")
             text = (
                 f"Free space: {_format_bytes(status.free_bytes)} "
-                f"(warning below {threshold}). Retention would "
-                f"delete {_format_bytes(scan['bytes_prunable'])} in "
-                f"{scan['files_prunable']} file(s) from "
-                f"{scan['sessions_prunable']} session(s).")
+                f"(warning below {threshold}). {retention_text}")
         except Exception:  # noqa: BLE001 — disk line is best-effort
             logger.exception("Disk line refresh failed")
             text = "Free space: unavailable."
@@ -2693,11 +2895,15 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         """
         self.app_picker_label.setVisible(not checked)
         self.process_combo.setVisible(not checked)
+        self.app_picker_refresh_btn.setVisible(not checked)
         self.system_level_label.setVisible(not checked)
         self.system_meter.setVisible(not checked)
-        self.dictation_note_label.setVisible(checked)
+        self.dictation_note_label.setVisible(True)
+        self.dictation_note_label.setText(
+            DICTATION_NOTE_TEXT if checked else DICTATION_SHORT_TEXT)
         if checked:
             self.mode_label.setText("Dictation — mic only")
+        self._update_app_picker_hint()
         self._update_capture_mode_ui()
         self._update_buttons()
 
@@ -2733,12 +2939,25 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
                 and self.capture is None):
             self.mode_label.setText("Dictation — mic only")
             return
+        # While recording (or paused), the label says what actually
+        # ran (set in on_record) — a picker refresh or mode change
+        # must not overwrite it with what *would* run next time.
+        # A stopped capture no longer counts: the stop path calls
+        # this to restore the explanation.
+        state = self.capture.state if self.capture else None
+        if state in (CaptureState.RECORDING, CaptureState.PAUSED):
+            return
         mode = self.config.capture_system_mode
         index = 0 if mode in ("auto", "per-app") else 1
         if index == 0:
             exe = self.selected_process_name()
-            app_name = (display_name_for_exe(exe) if exe
-                        else "the chosen app")
+            if exe is None:
+                self.mode_label.setText(
+                    "Capture: one app — no app picked yet. Start "
+                    "your meeting app, then pick it above, or press "
+                    "Record to capture everything you hear.")
+                return
+            app_name = display_name_for_exe(exe)
             # Two lines at the card's width — a third line would be
             # clipped: the card has ~11 px of vertical slack.
             self.mode_label.setText(
@@ -2952,8 +3171,9 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
                 "for this session."))
         if self.nearlive_list.count() == 0:
             self.nearlive_list.addItem(self._placeholder_item(
-                "Nothing here yet — run near-live on a recorded "
-                "session."))
+                "Nothing here yet — lines appear here while you "
+                "record. To transcribe a finished recording "
+                "again, use the button below."))
 
     def _set_recording_ui(self, state: str) -> None:
         """Make the recording state unmistakable: the status pill
@@ -2969,6 +3189,7 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
             widget.style().unpolish(widget)
             widget.style().polish(widget)
             widget.update()
+        self._refresh_header_timer()
 
     # ------------------------------------------------------- auto-detect ---
     def _apply_auto_detect_setting(self) -> None:
@@ -3081,7 +3302,20 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         return True
 
     def _schedule_row_text(self, schedule: Schedule) -> str:
-        """One list row: local time, app, subject, terminal status."""
+        """One list row: status first, then local time and app.
+
+        The status is always shown (Dec 2026 UX round, M14): a
+        pending row that only says its time reads as if it were
+        the only state, and cancelled/fired rows looked
+        identical to live ones until selected.
+        """
+        status_word = {
+            "pending": "Upcoming",
+            "fired": "Recorded",
+            "skipped": "Skipped",
+            "expired": "Missed",
+            "cancelled": "Cancelled",
+        }.get(schedule.status, schedule.status.capitalize())
         local = schedule.fire_at.astimezone()
         now = datetime.now().astimezone()
         if local.date() == now.date():
@@ -3089,12 +3323,11 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         elif local.date() == (now + timedelta(days=1)).date():
             when = f"Tomorrow {local:%H:%M}"
         else:
-            when = local.strftime("%a %d %b %H:%M")
-        text = f"{when} · {display_name_for_exe(schedule.target_app)}"
+            when = local.strftime("%a %d %b %Y, %H:%M")
+        text = (f"{status_word} · {when} · "
+                f"{display_name_for_exe(schedule.target_app)}")
         if schedule.subject:
             text += f" — {schedule.subject}"
-        if schedule.status != "pending":
-            text += f" · {schedule.status}"
         return text
 
     def _refresh_schedule_list(self) -> None:
@@ -3612,6 +3845,7 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
             has_transcript and not self._transcribing
             and not self._finalizing and not self._enterprise_running)
         self.enterprise_cancel_btn.setEnabled(self._enterprise_running)
+        self.enterprise_cancel_btn.setVisible(self._enterprise_running)
         # Bookmarks: the Record-view button marks the live
         # recording; the Session-view button marks the loaded
         # session's current moment.
@@ -3636,6 +3870,7 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         # Tray Stop follows the window's Stop button.
         if self._tray_stop_action is not None:
             self._tray_stop_action.setEnabled(self.stop_btn.isEnabled())
+        self._update_app_picker_hint()
         self._update_library_star_button()
 
     def on_record(self, auto: bool = False,
@@ -3854,12 +4089,18 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
                     "Capture: "
                     f"{display_name_for_exe(process_name)}-only audio "
                     "(per-app capture)")
+            elif self.capture.warning:
+                # The warning IS the explanation: it says what is
+                # actually being recorded and why, in the same
+                # place the user is looking — never "see warning"
+                # pointing at a message that is not on screen.
+                self.mode_label.setText(
+                    f"Capture: everything you hear — "
+                    f"{self.capture.warning}")
             else:
                 self.mode_label.setText(
-                    "Capture: system-wide loopback"
-                    + (" (per-app capture unavailable — see warning)"
-                       if capture_mode == "auto"
-                       else ""))
+                    "Capture: everything you hear — recording all "
+                    "system sound.")
         except Exception as exc:
             logger.exception("Failed to start recording")
             self.capture = None
@@ -3900,8 +4141,9 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         # recordings take the same path — on_record is the one entry.
         self._start_live_transcription()
         self.session_label.setText(
-            f"Recording to: {self.session_dir.name}")
-        self.session_label.setToolTip(str(self.session_dir))
+            f"Recording: {display_name_for_exe(process_name)} "
+            "recording — it will appear in the Library when you stop.")
+        self.session_label.setToolTip("")
         self._auto_recording = auto
         self.auto_badge.setVisible(auto)
         if auto:
@@ -3925,8 +4167,7 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         else:
             self.status_label.setText(
                 "● Recording… " + (self.capture.warning or ""))
-            self.statusBar().showMessage(
-                f"Recording to {self.session_dir}")
+            self.statusBar().showMessage("Recording…")
         self._set_recording_ui("recording")
         self._update_buttons()
         # The new session is the loaded one: list it in the chooser
@@ -4116,18 +4357,22 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         names = "\n".join(f"• {p.name}" for p in files.values())
         # One line: the old three-line form ("Saved to:\n<name>\nDuration:
         # …") pushed the Record card past 800 px height and clipped
-        # the capture-mode explanation above it. The full path and
-        # file list stay in the tooltip.
+        # the capture-mode explanation above it. No folder name is
+        # shown — the recording is named in the Library.
+        try:
+            saved_name = summarize_session(stopping_dir).display_name
+        except Exception:  # noqa: BLE001 — a plain saved line is fine
+            saved_name = ""
         self.session_label.setText(
-            f"Saved: {stopping_dir.name} · {duration:.1f}s")
-        self.session_label.setToolTip(
-            f"{stopping_dir}\n{names}")
+            f"Saved: {saved_name + ' · ' if saved_name else ''}"
+            f"{duration:.1f}s recording.")
+        self.session_label.setToolTip("")
         combined_state = ("present" if (stopping_dir / COMBINED_FILE).exists()
                           else "MISSING — see log")
         self.status_label.setText(
-            f"Stopped. Combined track: {COMBINED_FILE} ({combined_state}).")
+            "Stopped. The recording is saved.")
         self._set_recording_ui("idle")
-        self.statusBar().showMessage(f"Saved to {stopping_dir}")
+        self.statusBar().showMessage("Recording saved.")
         self._update_buttons()
         # The stopped session is now in the library: list it in the
         # chooser (selected) and refresh its status line.
@@ -4215,7 +4460,7 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         self.transcribe_progress.setVisible(True)
         self.transcribe_progress.setValue(0)
         self.transcribe_label.setText(
-            f"Transcribing with Whisper {model_size} (CPU, int8)… "
+            f"Transcribing with Whisper {model_size}… "
             "first run downloads the model.")
         self._update_buttons()
         self._transcribe_thread = QThread(self)
@@ -4226,6 +4471,7 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         # signature keep working; the real worker reads this in run().
         self._transcribe_worker.is_cancelled = (
             self._transcribe_cancel_event.is_set)
+        self._transcribe_worker.use_gpu = self.config.use_gpu
         self._transcribe_worker.moveToThread(self._transcribe_thread)
         self._transcribe_thread.started.connect(self._transcribe_worker.run)
         self._transcribe_worker.progress.connect(
@@ -4296,7 +4542,7 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         self.transcribe_progress.setVisible(False)
         self.transcribe_label.setText(
             f"Transcription cancelled after {summary['segments']} "
-            "segment(s) — no transcript.json written.")
+            "lines — no transcript written.")
         self.statusBar().showMessage(
             "Transcription cancelled — no transcript written.")
         self._update_buttons()
@@ -4326,12 +4572,11 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         # line below is the record of the run.
         self.transcribe_progress.setVisible(False)
         self.transcribe_label.setText(
-            f"Done: {summary['segments']} segments in "
-            f"{summary['wall_seconds']}s (RTF {summary['real_time_factor']}, "
-            f"model {summary['model']}). "
-            "transcript.json / .txt / .srt written next to the WAVs.")
+            f"Done: {summary['segments']} lines in "
+            f"{summary['wall_seconds']}s (RTF {summary['real_time_factor']}). "
+            "The transcript is saved with the recording.")
         self.statusBar().showMessage(
-            f"Transcript saved in {summary['session_dir']}")
+            "Transcript saved.")
         # Rule cleanup (Nov 10 2026): every new transcript gets a
         # cleaned derived artifact automatically — the verbatim
         # files are only read, never written. Diarization rewrites
@@ -4373,16 +4618,16 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         self.diarize_progress.setValue(0)
         if mode == "full":
             self.diarize_label.setText(
-                "Full diarization on CPU — this can take minutes. "
+                "Labelling speakers — this can take minutes. "
                 "The UI stays responsive; please wait.")
         elif mode == "sherpa":
             self.diarize_label.setText(
-                "Sherpa diarization on CPU — models download once "
-                "(~33 MB) on first use, then it runs offline. "
+                "Labelling speakers — the speaker models download "
+                "once (~33 MB) on first use, then it runs offline. "
                 "This can take a while; the UI stays responsive.")
         else:
             self.diarize_label.setText(
-                "Simple diarization (mic vs system energy)…")
+                "Labelling speakers (mic vs system sound)…")
         self._update_buttons()
         self._diarize_thread = QThread(self)
         self._diarize_worker = _DiarizeWorker(
@@ -4392,6 +4637,7 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
             sherpa_expected_speakers=self.config.sherpa_expected_speakers,
             sherpa_clustering_threshold=(
                 self.config.sherpa_clustering_threshold))
+        self._diarize_worker.use_gpu = self.config.use_gpu
         self._diarize_worker.moveToThread(self._diarize_thread)
         self._diarize_thread.started.connect(self._diarize_worker.run)
         self._diarize_worker.progress.connect(self._on_diarize_progress)
@@ -4413,12 +4659,11 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         # looks like a dead button).
         self.diarize_progress.setVisible(False)
         self.diarize_label.setText(
-            f"Done ({summary['mode']}/{summary['method']}): "
-            f"{summary['segments']} segments, speakers: "
-            f"{', '.join(summary['speakers']) or '—'}. "
-            "diarization.json written; transcript.txt/.srt updated.")
+            f"Done: {summary['segments']} lines, speakers: "
+            f"{', '.join(_speaker_letter(s) for s in summary['speakers']) or '—'}. "
+            "Speakers labelled; the transcript now shows names.")
         self.statusBar().showMessage(
-            f"Diarization saved in {summary['session_dir']}")
+            "Speakers labelled.")
         # Diarization rewrote transcript.json with speaker labels —
         # regenerate the cleaned artifact so it carries them too.
         self._run_cleanup()
@@ -4439,8 +4684,8 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         self._auto_processing = False
         self._diarizing = False
         self.diarize_progress.setVisible(False)
-        self.diarize_label.setText(f"Diarization failed: {message}")
-        QMessageBox.critical(self, "Diarization failed", message)
+        self.diarize_label.setText(f"Speaker labelling failed: {message}")
+        QMessageBox.critical(self, "Speaker labelling failed", message)
         self._update_buttons()
 
     def _refresh_segments_list(self) -> None:
@@ -4469,9 +4714,9 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
             path = transcript_variant_path(self.session_dir, "enterprise")
             if not path.exists():
                 self.segments_list.addItem(self._placeholder_item(
-                    "No enterprise-cleaned transcript yet — press "
-                    "\"Enterprise-clean\" to make one. The transcript "
-                    "text leaves this machine for that step; audio "
+                    "No cloud AI version yet — press “Clean up with "
+                    "cloud AI” to make one. The transcript text "
+                    "leaves this machine for that step; audio "
                     "never does."))
                 return
             try:
@@ -4493,14 +4738,15 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
                 shown += 1
             if not shown:
                 self.segments_list.addItem(self._placeholder_item(
-                    "The enterprise-cleaned transcript is empty."))
+                    "The cloud AI version is empty."))
             return
         if view == "cleaned":
             path = self.session_dir / CLEAN_JSON
             if not path.exists():
                 self.segments_list.addItem(self._placeholder_item(
-                    "No cleaned transcript yet — press Re-clean to "
-                    "make one from the verbatim transcript."))
+                    "No cleaned-up transcript yet — press “Clean up "
+                    "transcript” to make one from the as-spoken "
+                    "transcript."))
                 return
         else:
             path = self.session_dir / TRANSCRIPT_JSON
@@ -4611,8 +4857,9 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         self._refresh_dictation_note()
         self.nearlive_list.clear()
         self.nearlive_list.addItem(self._placeholder_item(
-            "Nothing here yet — run near-live on a recorded "
-            "session."))
+            "Nothing here yet — lines appear here while you "
+            "record. To transcribe a finished recording again, "
+            "use the button below."))
         self._refresh_session_chooser(select=session_dir)
         self._refresh_session_source_editor()
         self._update_loaded_session_label()
@@ -4623,7 +4870,7 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         if calendar is not None:
             calendar.refresh()
         self.statusBar().showMessage(
-            f"Loaded session {session_dir.name}")
+            self.loaded_session_label.text())
 
     # ---------------------------------------------------------- navigation ---
     def show_view(self, name: str) -> None:
@@ -4650,6 +4897,22 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         if isinstance(name, str) and name in VIEW_NAMES:
             self.tabs.setCurrentIndex(VIEW_NAMES.index(name))
 
+    def _refresh_header_timer(self) -> None:
+        """Show the recording timer only where it means something.
+
+        Always visible while recording or paused (on every view —
+        the timer is the at-a-glance signal). When idle it shows
+        only on the Record view: a stopped 00:00 on Calendar or
+        Settings reads as a recording control that belongs to
+        another screen (Dec 2026 UX round, m1).
+        """
+        state = self.capture.state if self.capture else None
+        recording = state in (CaptureState.RECORDING,
+                              CaptureState.PAUSED)
+        on_record = (self.tabs.currentIndex()
+                     == VIEW_NAMES.index("Record"))
+        self.elapsed_label.setVisible(recording or on_record)
+
     def _on_view_changed(self, index: int) -> None:
         """A view was shown — keep the nav in sync and refresh it.
 
@@ -4663,6 +4926,18 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         if not 0 <= index < len(VIEW_NAMES):
             return
         name = VIEW_NAMES[index]
+        self._refresh_header_timer()
+        # When nothing is recording, the header pill is the view's
+        # neutral line — stale action feedback from an earlier
+        # view (a rename, a save) must not masquerade as this
+        # view's status. While recording or paused the pill keeps
+        # the live recording status and the timer stays visible
+        # on every view.
+        if self.capture is None or self.capture.state not in (
+                CaptureState.RECORDING, CaptureState.PAUSED):
+            self.status_label.setText(_VIEW_PILL_TEXT.get(
+                name, "Ready."))
+            self._set_recording_ui("idle")
         for row in range(self.nav_list.count()):
             item = self.nav_list.item(row)
             if (item is not None
@@ -4780,8 +5055,10 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
                 item.setToolTip(line)
                 self.library_list.addItem(item)
             if summaries:
+                count = len(summaries)
                 self.library_status_label.setText(
-                    f"{len(summaries)} session(s) in {root}")
+                    f"{count} recording"
+                    f"{'' if count == 1 else 's'}")
             else:
                 self.library_status_label.setText(
                     "No sessions yet — record your first meeting "
@@ -4800,20 +5077,22 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
                 item.setToolTip(line)
                 self.library_list.addItem(item)
             self.library_status_label.setText(
-                f"{len(summaries)} session(s) match “{query}”"
+                f"{len(summaries)} recording"
+                f"{'' if len(summaries) == 1 else 's'} match "
+                f"“{query}”"
                 if summaries else
-                f"No sessions match “{query}” — try different words, "
-                "or switch to Semantic search.")
+                f"No recordings match “{query}” — try different "
+                "words, or switch to Semantic search.")
             self._update_library_action_buttons()
             return
-        # Semantic / hybrid: first use downloads the MiniLM model
-        # (~22 MB) and builds the index — say so first.
+        # Semantic / hybrid: first use takes a moment to get
+        # ready — say so first.
         self.library_status_label.setText(
-            "Building search index — first use downloads the MiniLM "
-            "model (~22 MB)…")
+            "Searching by meaning — first use takes a moment…")
         try:
             index = SemanticSearchIndex(
-                root, model_dir=self.config.semantic_model_dir)
+                root, model_dir=self.config.semantic_model_dir,
+                use_gpu=self.config.use_gpu)
             if mode == "hybrid":
                 hits = hybrid_search(root, query, index=index)
             else:
@@ -4860,17 +5139,24 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
             title, _meta = library_row_lines(hit_summary)
             span = (f"{format_txt_timestamp(hit.start_s)}–"
                     f"{format_txt_timestamp(hit.end_s)}")
-            line = f"{title}\n{span} {hit.snippet}"
+            try:
+                names = load_speaker_names(hit_summary.path)
+            except Exception:  # noqa: BLE001 — labels stay generic
+                names = {}
+            snippet = humanize_speaker_labels(hit.snippet, names)
+            line = f"{title}\n{span} {snippet}"
             item = QListWidgetItem(line)
             item.setToolTip(line)
             self.library_list.addItem(item)
             self._library_summaries.append(hit_summary)
         sessions = {h.session_id for h in hits}
         self.library_status_label.setText(
-            f"{len(hits)} chunk(s) in {len(sessions)} session(s) "
-            f"— {mode} search" if hits else
-            f"No matches for “{query}” in {mode.capitalize()} "
-            "search — try different words, or switch to Text search.")
+            f"{len(hits)} matching passage"
+            f"{'' if len(hits) == 1 else 's'} in "
+            f"{len(sessions)} recording"
+            f"{'' if len(sessions) == 1 else 's'}" if hits else
+            f"No matches for “{query}” — try different words, or "
+            "switch to Text search.")
         self._update_library_action_buttons()
 
     def _selected_library_summary(self):
@@ -5001,7 +5287,7 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         self._refresh_library()
         self._refresh_disk_line()
         self.statusBar().showMessage(
-            f"Deleted session {session_dir.name}")
+            "Recording deleted.")
 
     def _unload_session(self) -> None:
         """Clear the loaded session (its folder was deleted).
@@ -5038,8 +5324,9 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         self._refresh_dictation_note()
         self.nearlive_list.clear()
         self.nearlive_list.addItem(self._placeholder_item(
-            "Nothing here yet — run near-live on a recorded "
-            "session."))
+            "Nothing here yet — lines appear here while you "
+            "record. To transcribe a finished recording again, "
+            "use the button below."))
         self._refresh_session_chooser()
         self._refresh_session_source_editor()
         self._update_loaded_session_label()
@@ -5328,7 +5615,7 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         except Exception:  # noqa: BLE001 — dropdown sync is best-effort
             pass
         self.statusBar().showMessage(
-            f"Settings saved. Output: {new_config.output_root}")
+            "Settings saved.")
         self.status_label.setText(
             "Settings saved (Hugging Face token is never stored — "
             "only whether one is configured).")
@@ -5396,6 +5683,7 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
                 "No suggestions yet — they appear automatically after "
                 "a recording is processed, or tap “Suggest speakers” "
                 "for this session."))
+            self._update_suggestion_status()
             return
         dicts = load_suggestions(self.session_dir)
         if not dicts:
@@ -5404,38 +5692,70 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
                 "No suggestions yet — they appear automatically after "
                 "a recording is processed, or tap “Suggest speakers” "
                 "for this session."))
+            self._update_suggestion_status()
             return
         self._suggestion_dicts = list(dicts)
         self._render_suggestion_dicts(dicts)
+
+    def _update_suggestion_status(self) -> None:
+        """Keep the suggestions status line honest and actionable.
+
+        Counts only real suggestion rows (the centred placeholder
+        row is not a suggestion). Stored read-backs (no live
+        objects) say Confirm/Correct need a fresh Suggest run —
+        the buttons stay disabled for them, and the label says
+        why instead of leaving them looking dead.
+        """
+        label = getattr(self, "suggestion_status_label", None)
+        if label is None:
+            return
+        rows = [self.suggestions_list.item(i)
+                for i in range(self.suggestions_list.count())]
+        real = [r for r in rows
+                if r.flags() & Qt.ItemFlag.ItemIsSelectable]
+        count = len(real)
+        if count == 0:
+            label.setText(
+                "No suggestions yet — they appear automatically "
+                "after a recording is processed, or press “Suggest "
+                "speakers for session”.")
+        elif self._suggestion_objects:
+            label.setText(
+                f"{count} suggestion"
+                f"{'' if count == 1 else 's'} — select one, listen "
+                "with Play sample if unsure, then Confirm or "
+                "Correct it.")
+        else:
+            label.setText(
+                f"{count} suggestion"
+                f"{'' if count == 1 else 's'} from an earlier run — "
+                "press “Suggest speakers for session” to Confirm "
+                "or Correct one.")
 
     def _render_suggestion_dicts(self, dicts) -> None:
         """Fill the suggestions list from suggestion dicts.
 
         Shared by the live Suggest run and the stored read-back,
-        so both render identically (confidence, best match +
-        margin, backend, ambiguous flag). Each row carries its
-        label in UserRole, so Play sample works from the row alone.
+        so both render identically. Rows are plain language only:
+        the voice ("Speaker A"), the suggested name, and whether
+        OffAir is sure — no confidence numbers, scores, or
+        backend names (Dec 2026 UX round, M6). Each row carries
+        its label in UserRole, so Play sample works from the row
+        alone.
         """
         self.suggestions_list.clear()
         for item in dicts:
             name = item.get("suggested_name") or "Unknown"
-            extra = (f" — {item.get('best_name')} "
-                     f"{item.get('best_score')} (margin "
-                     f"{item.get('margin')})" if item.get("best_name")
-                     else "")
-            # Phase 5 (Phase 4 follow-up): show which embedding backend
-            # produced the suggestion — the fallback is a spectral
-            # proxy, not a voice fingerprint (see PHASE4.md).
-            backend = item.get("backend")
-            backend_text = f" [{backend}]" if backend else ""
-            ambiguous = " ⚠ ambiguous" if item.get("ambiguous") else ""
-            self.suggestions_list.addItem(
-                f"{item['label']}: {name} "
-                f"(confidence {item.get('confidence', 0):.2f})"
-                f"{extra}{backend_text}{ambiguous}")
+            who = _speaker_letter(item["label"])
+            if item.get("ambiguous"):
+                text = f"{who}: not sure — closest match is {name}"
+            else:
+                text = f"{who}: {name} (likely match)"
+            self.suggestions_list.addItem(text)
             row_item = self.suggestions_list.item(
                 self.suggestions_list.count() - 1)
             row_item.setData(Qt.ItemDataRole.UserRole, item["label"])
+        self._update_suggestion_status()
 
     def _selected_suggestion_label(self) -> str | None:
         """Label of the selected suggestion row (live or stored).
@@ -5634,7 +5954,14 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         finally:
             self.session_source_combo.blockSignals(False)
         self.session_source_detail_edit.setText(
-            summary.source_detail or "")
+            # Never show the source label twice ("Teams / Teams"):
+            # when the detail adds nothing to the source, leave
+            # the field empty. No write-back — the stored detail
+            # is untouched; this is display only.
+            "" if (summary.source_detail or "").strip().lower()
+            == SOURCE_LABELS.get(summary.source,
+                                 summary.source).lower()
+            else (summary.source_detail or ""))
 
     def _on_session_source_changed(self, _index: int) -> None:
         """Save a source pick for the loaded session, immediately.
@@ -5657,8 +5984,7 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
             return
         self._update_loaded_session_label()
         self.statusBar().showMessage(
-            f"Source set to {SOURCE_LABELS.get(source, source)} for "
-            f"{self.session_dir.name}")
+            f"Source set to {SOURCE_LABELS.get(source, source)}")
 
     def _on_session_source_detail_edited(self) -> None:
         """Save the source detail edit (Enter / focus out).
@@ -5681,7 +6007,7 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
                 f"Could not save source detail: {exc}")
             return
         self.statusBar().showMessage(
-            f"Source detail saved for {self.session_dir.name}")
+            "Source detail saved.")
 
     def _refresh_after_output_root_change(self) -> None:
         """Output root moved: re-list sessions and follow the chooser.
@@ -5751,12 +6077,16 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
                     db.close()
                 updated = result["sessions_updated"]
                 skipped = result["sessions_skipped"]
-                note = (f" ({len(skipped)} session(s) could not be "
-                        "re-exported)" if skipped else "")
+                skipped_count = len(skipped)
+                note = (f" ({skipped_count} recording"
+                        f"{'' if skipped_count == 1 else 's'} could "
+                        "not be re-exported)" if skipped else "")
+                updated_count = len(updated)
                 self.status_label.setText(
                     f"Renamed identity {old_display} → {new_name} in "
-                    f"{len(updated)} session(s){note} — transcript.txt/"
-                    ".srt updated everywhere it was used.")
+                    f"{updated_count} recording"
+                    f"{'' if updated_count == 1 else 's'}{note} — "
+                    "transcripts updated everywhere it was used.")
             else:
                 rename_speaker(self.session_dir, label,
                                self.rename_name_edit.text())
@@ -5854,7 +6184,8 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
                 self.session_dir,
                 tinyfix_enabled=self.config.tinyfix_enabled,
                 tinyfix_mode=self.config.tinyfix_mode,
-                tinyfix_status_callback=_tinyfix_status)
+                tinyfix_status_callback=_tinyfix_status,
+                use_gpu=self.config.use_gpu)
         except FileNotFoundError:
             return None
         except Exception:  # noqa: BLE001 — cleanup is best-effort
@@ -5896,11 +6227,15 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         if stats is not None:
             self._refresh_segments_list()
             self.status_label.setText(
-                f"Re-cleaned the transcript — "
-                f"{stats['fillers_removed']} filler(s), "
-                f"{stats['false_starts_repaired']} false start(s), "
+                f"Cleaned up the transcript — "
+                f"{stats['fillers_removed']} filler"
+                f"{'' if stats['fillers_removed'] == 1 else 's'}, "
+                f"{stats['false_starts_repaired']} false start"
+                f"{'' if stats['false_starts_repaired'] == 1 else 's'}, "
                 f"{stats['name_corrections_applied']} name "
-                "correction(s). Verbatim transcript untouched.")
+                "correction"
+                f"{'' if stats['name_corrections_applied'] == 1 else 's'}"
+                ". As-spoken transcript untouched.")
 
     def on_polish(self) -> None:
         """Polish the loaded session with the local LLM (manual).
@@ -6020,8 +6355,10 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
             "Speaker in transcripts — not yet enrolled as a known "
             "speaker")
         self.person_summary_label.setText(
-            f"{known}. {detail['session_count']} meeting(s), "
-            f"{detail['utterance_count']} utterance(s).")
+            f"{known}. {detail['session_count']} "
+            f"meeting{'s' if detail['session_count'] != 1 else ''}, "
+            f"{detail['utterance_count']} thing"
+            f"{'s' if detail['utterance_count'] != 1 else ''} said.")
         if sample is not None and detail["sample_available"]:
             self.person_sample_btn.setEnabled(True)
             self.person_sample_label.setText(
@@ -6040,10 +6377,14 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
             sessions_list.addItem(item)
         for session in sessions:
             started = session.get("start_time") or ""
-            label = (f"{session['session_id']} — "
-                     f"{session['utterance_count']} utterance(s)")
-            if started:
-                label = f"{started}  {label}"
+            count = session['utterance_count']
+            label = (f"{count} thing"
+                     f"{'s' if count != 1 else ''} said")
+            date_text = format_local_time(started)
+            if date_text:
+                # Human date/time, never the folder name or the raw
+                # ISO stamp.
+                label = f"{date_text} — {label}"
             item = QListWidgetItem(label)
             item.setData(Qt.ItemDataRole.UserRole, session["path"])
             sessions_list.addItem(item)
@@ -6331,7 +6672,7 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         self._enterprise_thread = None
         self._enterprise_cancel_event = None
         self.statusBar().showMessage(
-            f"Enterprise-cleaned transcript saved: {Path(path).name}")
+            "Cloud AI cleanup finished — see the Cloud AI version.")
         self._refresh_segments_list()
         self._update_buttons()
 
@@ -6691,7 +7032,7 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         self._refresh_library()
         self.statusBar().showMessage(
             ("Pinned " if not summary.pinned else "Unpinned ")
-            + session_dir.name)
+            + f"“{summary.display_name}”")
 
     def _refresh_known_speakers(self) -> None:
         """Fill the known-speakers list from speakers.db (if any)."""
@@ -6699,8 +7040,9 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         db_path = self._speakers_db_path()
         if not db_path.exists():
             self.known_speakers_list.addItem(
-                "(no speakers learned yet — diarize a call, rename a "
-                "speaker, then Confirm a suggestion)")
+                "(No people learned yet — label the speakers in a "
+                "recording, then confirm a suggestion, and they "
+                "will appear here.)")
             return
         try:
             db = SpeakerDatabase(db_path)
@@ -6711,9 +7053,11 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         except Exception:  # noqa: BLE001 — a bad DB is not fatal
             return
         for speaker in speakers:
+            count = speaker['sample_count']
             item = QListWidgetItem(
-                f"{speaker['name']} — {speaker['sample_count']} sample(s), "
-                f"{speaker['backend']}")
+                f"{speaker['name']} ›  "
+                f"{count} voice sample"
+                f"{'' if count == 1 else 's'}")
             # The name rides in UserRole so Rename / Play sample
             # never have to parse it back out of the display text.
             item.setData(Qt.ItemDataRole.UserRole, speaker["name"])
@@ -6750,9 +7094,17 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
             return
         audio, start, end, session_name = found
         if self._play_audio(audio, start, end):
+            # session_name is the folder name — show the human
+            # title instead (never a filesystem name).
+            try:
+                title = summarize_session(
+                    Path(self.config.output_root)
+                    / session_name).display_name
+            except Exception:
+                title = "an earlier recording"
             self.status_label.setText(
                 f"Playing a {end - start:.0f}s sample of {name} "
-                f"from {session_name}…")
+                f"from {title}…")
 
     def on_play_suggestion_sample(self) -> None:
         """Play a voice sample of the selected suggestion.
@@ -6768,14 +7120,14 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         found = sample_window_for_label(self.session_dir, label)
         if found is None:
             self.status_label.setText(
-                f"No voice sample for {label} in this "
-                "session — no audio for that speaker.")
+                f"No voice sample for {_speaker_letter(label)} in "
+                "this recording — no audio for that speaker.")
             return
         audio, start, end = found
         if self._play_audio(audio, start, end):
             self.status_label.setText(
                 f"Playing a {end - start:.0f}s sample of "
-                f"{label}…")
+                f"{_speaker_letter(label)}…")
 
     def on_rename_known_speaker(self) -> None:
         """Start renaming the selected known speaker.
@@ -6833,6 +7185,7 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
             self.session_dir, self._speakers_db_path(),
             embedding_backend=self.config.embedding_backend,
             auto_identify=auto_identify)
+        self._suggest_worker.use_gpu = self.config.use_gpu
         self._suggest_worker.moveToThread(self._suggest_thread)
         self._suggest_thread.started.connect(self._suggest_worker.run)
         self._suggest_worker.finished.connect(self._on_suggest_finished)
@@ -6874,9 +7227,10 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
             except Exception:  # noqa: BLE001 — the note is best-effort
                 pass
         self.status_label.setText(
-            f"{len(summary.get('suggestions', []))} suggestion(s) — "
-            "select one to Confirm or Correct it. speaker_suggestions.json "
-            f"written in the session folder.{remote_note}")
+            f"{len(summary.get('suggestions', []))} suggestion"
+            f"{'' if len(summary.get('suggestions', [])) == 1 else 's'}"
+            " — select one to Confirm or Correct it."
+            f"{remote_note}")
         self._update_buttons()
         # Auto-process chain ends here: summarise what the
         # auto-identification did (the recording was saved before
@@ -6890,18 +7244,21 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
             left = auto.get("left_unknown", [])
             if applied:
                 bits.append(f"{len(applied)} matched: " + ", ".join(
-                    f"{a['label']}→{a['name']}" for a in applied))
+                    f"{_speaker_letter(a['label'])} is {a['name']}"
+                    for a in applied))
             if enrolled:
-                bits.append(f"{len(enrolled)} new identity(ies): " + ", ".join(
-                    f"{a['label']}→{a['name']}" for a in enrolled))
+                bits.append(f"{len(enrolled)} new voice"
+                            f"{'' if len(enrolled) == 1 else 's'}: "
+                            + ", ".join(
+                                f"{_speaker_letter(a['label'])} is "
+                                f"{a['name']}" for a in enrolled))
             if left:
                 bits.append(f"{len(left)} left unknown: " + ", ".join(
-                    f"{a['label']} ({a['reason']})" for a in left))
+                    f"{_speaker_letter(a['label'])} ({a['reason']})"
+                    for a in left))
             detail = "; ".join(bits) if bits else "no speakers to identify"
             self.status_label.setText(
-                f"Auto-processing done — {detail}. The transcript, "
-                "speaker names and speaker_suggestions.json are in the "
-                "session folder.")
+                f"Auto-processing done — {detail}.")
             self._refresh_segments_list()
             self._refresh_known_speakers()
             # Final re-clean: auto-identification renamed labels,
@@ -6946,7 +7303,9 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
                 # confirmed sample lands under that backend.
                 confirm_session_suggestion(
                     self.session_dir, db, suggestion,
-                    extractor=get_extractor(self.config.embedding_backend))
+                    extractor=get_extractor(
+                        self.config.embedding_backend,
+                        use_gpu=self.config.use_gpu))
             finally:
                 db.close()
         except Exception as exc:  # noqa: BLE001 — surfaced to the user
@@ -6976,7 +7335,9 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
             try:
                 correct_session_suggestion(
                     self.session_dir, db, suggestion, correct_name,
-                    extractor=get_extractor(self.config.embedding_backend))
+                    extractor=get_extractor(
+                        self.config.embedding_backend,
+                        use_gpu=self.config.use_gpu))
             finally:
                 db.close()
         except Exception as exc:  # noqa: BLE001 — surfaced to the user
@@ -7011,38 +7372,29 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
                 or self.config.effective_whisper_model)
 
     def _nearlive_hint_text(self) -> str:
-        """The hint under the near-live pane, naming the model in use."""
-        return _nearlive_hint_text(self._configured_model())
+        """The hint under the live pane, in plain language."""
+        return _nearlive_hint_text()
 
     def _refresh_live_model_label(self) -> None:
-        """Show the Whisper model actually in use (Nov 20 2026, Item 7).
+        """The draft notice above the live pane.
 
-        The Record view's "Transcribing with Whisper base" line and
-        the live-list tooltip both name the model the live path and
-        the manual path share — never a hard-coded one. While a
-        recording runs, the live chunker's model is the truth (it
-        was built when recording started); otherwise the configured
-        model is. Called at startup, when the model combo changes,
-        when Settings are saved, when live transcription starts,
-        and when a session loads.
+        Plain language only: live speaker names are drafts until
+        the recording is processed, and no model or processing
+        detail is shown here — that lives in Settings and Help.
+        The configured model is still the one in use; it is named
+        in the pane's tooltip for anyone who wants it.
         """
         chunker = getattr(self, "_live_chunker", None)
         model = (chunker.model if chunker is not None
                  else self._configured_model())
-        # Diarization mode (Nov 21 2026): the live status line
-        # names the model AND the diarization mode, and says
-        # "provisional" — live speaker labels are provisional
-        # until finalize confirms them, and no confidence number
-        # is ever shown (the engine reports none).
         mode_key = self.config.diarization_mode
         mode_short = _DIARIZATION_SHORT_LABELS.get(
             mode_key, mode_key)
         self.live_model_label.setText(
-            f"Transcribing with Whisper {model} · {mode_short} "
-            "diarization · provisional")
+            "Draft transcription — speaker names are not final yet.")
         self.nearlive_list.setToolTip(
-            f"Near-live transcript: 25 s chunks, Whisper {model}, "
-            f"{mode_short} diarization, provisional speaker labels.")
+            f"Draft transcription: short windows, Whisper {model}, "
+            f"{mode_short} diarization, draft speaker names.")
 
     def _start_live_transcription(self) -> None:
         """Start the live poller for the recording just started.
@@ -7061,7 +7413,9 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         if not self.session_dir:
             return
         self._live_chunker = ChunkedTranscriber(
-            model=self._configured_model(), engine=self._live_engine)
+            model=self._configured_model(), engine=self._live_engine,
+            pause_chunking=self.config.nearlive_pause_chunking,
+            use_gpu=self.config.use_gpu)
         self._live_busy = False
         self._live_failed = False
         self._live_abandoned = False
@@ -7077,10 +7431,8 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         if not cached:
             self._live_download_pending = True
             self._live_download_started_at = time.monotonic()
-            size = WHISPER_MODELS.get(model, {}).get("size_mb")
-            size_text = f" (~{size} MB)" if size else ""
-            text = (f"Downloading Whisper {model}{size_text} — "
-                    "first run only · 0s elapsed")
+            text = ("Getting transcription ready — first run only, "
+                    "0s elapsed")
             self.nearlive_label.setText(text)
             self.statusBar().showMessage(text)
         self._refresh_live_model_label()
@@ -7103,13 +7455,9 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
             started = self._live_download_started_at
             if started is not None:
                 elapsed = time.monotonic() - started
-                model = (self._live_chunker.model
-                         if self._live_chunker is not None else "?")
-                size = WHISPER_MODELS.get(model, {}).get("size_mb")
-                size_text = f" (~{size} MB)" if size else ""
                 self.nearlive_label.setText(
-                    f"Downloading Whisper {model}{size_text} — "
-                    f"first run only · {elapsed:.0f}s elapsed")
+                    "Getting transcription ready — first run only, "
+                    f"{elapsed:.0f}s elapsed")
         if (self._live_failed or self._live_busy
                 or self._live_chunker is None):
             return
@@ -7161,14 +7509,18 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
             for chunk in chunks:
                 for seg in chunk.segments:
                     minutes, seconds = divmod(int(seg.start), 60)
-                    speaker = getattr(seg, "speaker", None) or "Provisional"
-                    # Provisional styling (Nov 21 2026): live
-                    # items are grey + italic until finalize
-                    # confirms them — they are never presented as
+                    speaker = _draft_speaker_name(
+                        getattr(seg, "speaker", None))
+                    # Draft styling (Nov 21 2026): live items are
+                    # grey + italic until the recording is
+                    # processed — they are never presented as
                     # final, and no confidence number is shown.
-                    item = QListWidgetItem(
-                        f"[{minutes:02d}:{seconds:02d}] {speaker}: "
-                        f"{seg.text} (provisional)")
+                    # The word "Draft" appears once, in the pane
+                    # header, not on every line.
+                    text = (f"[{minutes:02d}:{seconds:02d}] {speaker}: "
+                            f"{seg.text}")
+                    item = QListWidgetItem(text)
+                    item.setToolTip(text)
                     font = item.font()
                     font.setItalic(True)
                     item.setFont(font)
@@ -7186,9 +7538,7 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
             chunker = self._live_chunker
             if chunker is not None:
                 self.nearlive_label.setText(
-                    f"Live: {chunker.chunks_done} chunk(s), "
-                    f"{len(chunker.segments)} segments — watermark "
-                    f"{chunker.watermark_seconds:.1f}s.")
+                    f"Draft so far: {len(chunker.segments)} lines.")
         if self._stop_finalize_pending:
             self._stop_finalize_pending = False
             self._live_finalize_timeout_timer.stop()
@@ -7361,7 +7711,9 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
                 chunker = ChunkedTranscriber(
                     model=live_state.get("model")
                     or self._configured_model(),
-                    engine=self._live_engine)
+                    engine=self._live_engine,
+                    pause_chunking=self.config.nearlive_pause_chunking,
+                    use_gpu=self.config.use_gpu)
                 chunker.restore_live_state(
                     segments=live_state["segments"],
                     chunks_done=live_state["chunks_done"],
@@ -7491,7 +7843,7 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         self._finalize_thread = None
         self.transcribe_progress.setVisible(False)
         self.transcribe_label.setText(
-            "Finalize cancelled — no transcript.json written. The "
+            "Finalize cancelled — no transcript written. The "
             "live transcript is kept; run Transcribe in the "
             "Session view to transcribe the full recording by hand.")
         self.statusBar().showMessage(
@@ -7517,12 +7869,13 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         self.nearlive_progress.setValue(0)
         self.nearlive_list.clear()
         self.nearlive_label.setText(
-            f"Near-live: {NEARLIVE_CHUNK_SECONDS:.0f} s windows, Whisper "
-            f"{model} (CPU)…")
+            "Transcribing again — this can take a while…")
         self._update_buttons()
         self._nearlive_thread = QThread(self)
         self._nearlive_worker = _NearLiveWorker(
-            self.session_dir, model)
+            self.session_dir, model,
+            pause_chunking=self.config.nearlive_pause_chunking)
+        self._nearlive_worker.use_gpu = self.config.use_gpu
         self._nearlive_worker.moveToThread(self._nearlive_thread)
         self._nearlive_thread.started.connect(self._nearlive_worker.run)
         self._nearlive_worker.progress.connect(
@@ -7536,7 +7889,10 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
 
     def _on_nearlive_progress(self, fraction: float, text: str) -> None:
         self.nearlive_progress.setValue(int(fraction * 100))
-        self.nearlive_label.setText(text)
+        # Plain progress only — the worker's chunk bookkeeping is
+        # not shown to the user.
+        self.nearlive_label.setText(
+            f"Transcribing again — {int(fraction * 100)}% done.")
         # The pane itself is filled when the run finishes, from the
         # worker's segments (see _on_nearlive_finished).
 
@@ -7549,26 +7905,28 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         self.nearlive_progress.setVisible(False)
         worker = self._nearlive_worker
         self.nearlive_label.setText(
-            f"Done: {summary['chunks']} chunks, {summary['segments']} "
-            f"segments in {summary['wall_seconds']}s (Whisper "
-            f"{worker.model_size if worker is not None else '?'}, "
-            "provisional labels). Chunk "
-            "boundaries can split Whisper segments — see PHASE4.md.")
+            f"Done — {summary['segments']} lines transcribed as a "
+            "draft. Speaker names are not final yet.")
         self.nearlive_list.clear()
         for seg in (worker.segments if worker is not None else []):
             minutes, seconds = divmod(int(seg.start), 60)
-            speaker = getattr(seg, "speaker", None) or "Provisional"
-            self.nearlive_list.addItem(
-                f"[{minutes:02d}:{seconds:02d}] {speaker}: {seg.text}")
+            speaker = _draft_speaker_name(
+                getattr(seg, "speaker", None))
+            text = (f"[{minutes:02d}:{seconds:02d}] {speaker}: "
+                    f"{seg.text}")
+            item = QListWidgetItem(text)
+            item.setToolTip(text)
+            self.nearlive_list.addItem(item)
         self.statusBar().showMessage(
-            f"Near-live done for {summary['session_dir']}")
+            "Draft transcription done.")
         self._update_buttons()
 
     def _on_nearlive_error(self, message: str) -> None:
         self._nearlive_running = False
         self.nearlive_progress.setVisible(False)
-        self.nearlive_label.setText(f"Near-live failed: {message}")
-        QMessageBox.critical(self, "Near-live failed", message)
+        self.nearlive_label.setText(
+            f"Draft transcription failed: {message}")
+        QMessageBox.critical(self, "Draft transcription failed", message)
         self._update_buttons()
 
     # ------------------------------------------------ Phase 5: export/LLM ---
@@ -7586,10 +7944,11 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
             QMessageBox.critical(self, "Export failed", str(exc))
             return
         self.export_label.setText(
-            f"LLM Markdown written to {path.name} — paste it into an "
-            "LLM for a summary / action items. No action items are "
-            "invented by OffAir.")
-        self.statusBar().showMessage(f"LLM export saved: {path}")
+            f"Markdown export written: {path.name} — paste it into "
+            "an AI tool for a summary / action items. No action "
+            "items are invented by OffAir.")
+        self.statusBar().showMessage(
+            f"Markdown export saved: {path.name}")
         # The export flag changed: the chooser row and the
         # loaded-session line follow.
         self._refresh_session_chooser()
@@ -7604,8 +7963,8 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
                 self, "Local LLM summaries are off",
                 "Local LLM summaries are off by default. Enable them "
                 "in Settings (Ollama on localhost), start Ollama, and "
-                "try again — or paste the LLM Markdown export into an "
-                "LLM yourself. OffAir never uses a cloud LLM.")
+                "try again — or paste the Markdown export into an "
+                "AI tool yourself. OffAir never uses a cloud AI.")
             return
         self._summarizing = True
         self.summarize_label.setText(

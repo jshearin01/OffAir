@@ -92,11 +92,15 @@ def build_settings_view(win) -> QWidget:
     devices_layout.addRow("System audio (loopback):",
                           win.loopback_combo)
     devices_hint = QLabel(
-        "Defaults apply when nothing is picked. Devices are read "
-        "when a recording starts; the choice is not saved.")
+        "Pick devices for this launch — the choice is not saved, "
+        "so pick again next time you open OffAir. If you pick "
+        "nothing, the defaults are used.")
     devices_hint.setObjectName("hint")
     devices_hint.setWordWrap(True)
     devices_layout.addRow(devices_hint)
+    # Stored on the window so refresh_devices() can update it
+    # live (e.g. when no microphone is found).
+    win.devices_hint = devices_hint
     devices_layout.addRow("", win.refresh_btn)
     # (devices_group joins the scroll content below, with the
     # advanced group and the dialog form.)
@@ -144,8 +148,8 @@ def build_settings_view(win) -> QWidget:
     advanced_layout.addWidget(win.enterprise_check)
     enterprise_hint = _HintLabel(
         "Enterprise cleanup needs the Claude Code CLI installed "
-        "and on PATH. The verbatim transcript is never changed; "
-        "the result is a separate, clearly labelled file.")
+        "and on PATH. The as-spoken transcript is never changed; "
+        "the result is a separate, clearly labelled version.")
     enterprise_hint.setObjectName("hint")
     enterprise_hint.setWordWrap(True)
     advanced_layout.addWidget(enterprise_hint)
@@ -205,6 +209,11 @@ def build_settings_view(win) -> QWidget:
     holder_layout.setContentsMargins(0, 0, 0, 0)
     holder_layout.setSpacing(0)
     scroll_layout.addWidget(win._settings_form_holder)
+    # Bottom breathing room (Dec 2026 UX round, M11): without it
+    # the last form row sits flush against the Save bar and reads
+    # as clipped when the page is scrolled to the bottom.
+    scroll_layout.addStretch(1)
+    scroll_layout.setContentsMargins(0, 0, 0, 16)
     win._settings_scroll = QScrollArea()
     win._settings_scroll.setWidgetResizable(True)
     win._settings_scroll.setWidget(scroll_content)

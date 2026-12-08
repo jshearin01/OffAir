@@ -21,7 +21,9 @@ query                →  same embedding → cosine similarity → ranked hits
   against pinned sizes and SHA-256 hashes (plus a markup sniff
   for proxy block pages) before use — a cached copy that fails
   verification is discarded and re-downloaded. Run with
-  onnxruntime on CPU. No torch, no transformers, no cloud.
+  onnxruntime (CPU by default; graphics card when an optional
+  provider package is installed — see [GPU.md](GPU.md)). No torch,
+  no transformers, no cloud.
 - **Tokenizer:** a small pure-Python BERT WordPiece implementation
   (`WordPieceTokenizer` in `app/storage/semantic_search.py`) —
   lowercase, strip accents, split on whitespace/punctuation, greedy
@@ -51,8 +53,17 @@ query                →  same embedding → cosine similarity → ranked hits
 - **Offline behaviour:** if the model cannot be downloaded or
   loaded, `ModelNotAvailableError` is raised with a guided
   message. The Search window catches it, shows the message,
-  and falls back to text search. Text search never needs the
-  model at all.
+  and falls back to the BM25 lexical tier. Text search never
+  needs the model at all.
+- **BM25 lexical fallback tier** (`app/storage/bm25_search.py`,
+  pure Python, no download, no persisted index): when MiniLM is
+  unavailable, hybrid/semantic search falls back to stemmed BM25
+  (k1=1.2, b=0.75) over transcript text with phrase matching and
+  fuzzy sounds-like aliases seeded from the names dictionary, so
+  a mis-transcription of a known term still matches; the MCP
+  `search_meetings` note and `mode="bm25"` say so, and hits carry
+  `match_type="bm25"`. When the model is present, hybrid ranking
+  is unchanged — BM25 never alters default results.
 
 ## Measured numbers (61 s fixture, this Linux VM, Nov 8 2026)
 

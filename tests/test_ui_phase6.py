@@ -311,9 +311,10 @@ def test_main_window_new_layout_has_every_control(qapp, tmp_path):
             "People", "Settings",
             # MCP setup and Help are flat nav rows now (Nov 20
             # 2026 — the "More" header is gone), not grouped.
-            # Help is last: reference material, not part of the
-            # record → process → review flow.
-            "MCP setup", "Help"]
+            # MCP setup is last (Dec 2026 UX round): a one-time
+            # connection step, not a daily destination; Help is
+            # the reference material just before it.
+            "Help", "MCP setup"]
         # Record is the landing view.
         assert win.tabs.tabText(win.tabs.currentIndex()) == "Record"
         # Every control from the old UI is reachable by attribute.
@@ -529,7 +530,7 @@ def test_nav_lists_views_in_order_and_switches(qapp, tmp_path):
         nav = win.nav_list
         assert [nav.item(i).text() for i in range(nav.count())] == [
             "Record", "Schedules", "Library", "Calendar", "Session",
-            "People", "Settings", "MCP setup", "Help"]
+            "People", "Settings", "Help", "MCP setup"]
         # Flat nav (Nov 20 2026): every row is a view, every row
         # is selectable, and each row maps to exactly one view.
         from PyQt6.QtCore import Qt
@@ -545,8 +546,8 @@ def test_nav_lists_views_in_order_and_switches(qapp, tmp_path):
         assert win.tabs.tabText(5) == "People"
         win.show_view("MCP setup")
         qapp.processEvents()
-        assert win.tabs.currentIndex() == 7
-        assert nav.currentRow() == 7
+        assert win.tabs.currentIndex() == 8
+        assert nav.currentRow() == 8
         with pytest.raises(ValueError, match="Unknown view"):
             win.show_view("Nope")
     finally:
@@ -596,7 +597,7 @@ def test_library_search_filters_and_open_loads_session_view(
         # header row above the two sessions (both in the same
         # ISO week), so 3 rows; search results stay flat.
         assert win.library_list.count() == 3
-        assert "2 session(s)" in win.library_status_label.text()
+        assert "2 recordings" in win.library_status_label.text()
         win.library_search_edit.setText("Budget")
         qapp.processEvents()
         assert win.library_list.count() == 1
@@ -804,7 +805,7 @@ def test_record_view_has_no_device_mode_or_source_controls(qapp, tmp_path):
         assert win.loopback_combo in settings_combos
         assert win.live_model_label in record_page.findChildren(QLabel)
         assert win.live_model_label.text().startswith(
-            "Transcribing with Whisper ")
+            "Draft transcription")
     finally:
         win.close()
 

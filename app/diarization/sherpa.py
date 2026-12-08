@@ -1,4 +1,4 @@
-"""Multi-speaker diarization via sherpa-onnx — CPU only, no token.
+"""Multi-speaker diarization via sherpa-onnx — no token, CPU-first.
 
 This is the third diarization mode (after ``simple`` and ``full`` /
 pyannote). It runs ``sherpa_onnx.OfflineSpeakerDiarization``: the
@@ -14,7 +14,7 @@ no login) and are downloaded once on first use into
 ``~/.offair/models/sherpa-diarization/``; after that it works
 fully offline.
 
-Models (all CPU-only ONNX):
+Models (ONNX; CPU by default, graphics card when a sherpa GPU build is installed — see app/compute.py):
 
 * Segmentation: ``sherpa-onnx-pyannote-segmentation-3-0.tar.bz2``
   (7.0 MB tarball; ``model.onnx`` 6.0 MB inside) — the pyannote
@@ -78,6 +78,7 @@ from pathlib import Path
 
 import numpy as np
 
+from app.compute import log_sherpa_provider, sherpa_provider
 from app.diarization.simple import load_wav_mono
 from app.model_artifacts import (
     ArtifactVerificationError,
@@ -512,7 +513,7 @@ class SherpaDiarizationResult:
 
 
 class SherpaDiarizer:
-    """sherpa-onnx offline speaker diarization, CPU only.
+    """sherpa-onnx offline speaker diarization (CPU-first).
 
     ``diarizer`` is injectable (tests pass a fake with the same
     ``process(samples)`` interface returning objects with
@@ -529,6 +530,7 @@ class SherpaDiarizer:
                  clustering_threshold: float
                  = SHERPA_DEFAULT_CLUSTERING_THRESHOLD,
                  num_threads: int = SHERPA_NUM_THREADS,
+                 use_gpu: bool = True,
                  diarizer=None) -> None:
         self.model_dir = (Path(model_dir) if model_dir is not None
                           else SHERPA_DEFAULT_MODEL_DIR)
@@ -536,6 +538,7 @@ class SherpaDiarizer:
          self.clustering_threshold) = validate_sherpa_settings(
              expected_speakers, clustering_threshold)
         self.num_threads = num_threads
+        self.use_gpu = bool(use_gpu)
         self._diarizer = diarizer  # injected (tests) or None -> lazy-load
 
     def _load_pipeline(self):
@@ -552,6 +555,8 @@ class SherpaDiarizer:
         else:
             clustering = sherpa_onnx.FastClusteringConfig(
                 num_clusters=-1, threshold=self.clustering_threshold)
+        provider = sherpa_provider(self.use_gpu)
+        log_sherpa_provider("Sherpa diarization", provider)
         logger.info("Building sherpa diarization pipeline "
                     "(threshold=%.2f, expected_speakers=%d) …",
                     self.clustering_threshold, self.expected_speakers)
@@ -559,10 +564,10 @@ class SherpaDiarizer:
             segmentation=sherpa_onnx.OfflineSpeakerSegmentationModelConfig(
                 pyannote=sherpa_onnx.OfflineSpeakerSegmentationPyannoteModelConfig(
                     model=str(seg_model)),
-                num_threads=self.num_threads),
+                num_threads=self.num_threads, provider=provider),
             embedding=sherpa_onnx.SpeakerEmbeddingExtractorConfig(
                 model=str(emb_model), num_threads=self.num_threads,
-                debug=0),
+                debug=0, provider=provider),
             clustering=clustering,
             min_duration_on=SHERPA_MIN_DURATION_ON,
             min_duration_off=SHERPA_MIN_DURATION_OFF)
@@ -595,7 +600,7 @@ class SherpaDiarizer:
             progress_callback(0.0, "Loading sherpa diarization models…")
         started = time.monotonic()
         if progress_callback is not None:
-            progress_callback(0.5, "Diarizing on CPU — this takes a while…")
+            progress_callback(0.5, "Diarizing — this takes a while…")
         segments = diarizer.process(audio16k).sort_by_start_time()
         wall = time.monotonic() - started
         raw_turns = [(float(s.start), float(s.end), int(s.speaker))

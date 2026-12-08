@@ -1,0 +1,37 @@
+# ESTIMATED ground truth for meeting-3speakers-16k.wav (61.3 s,
+# 9 turns, John/Priya/Marcus x3; script: meeting-script.txt).
+# This file contains only timings and speaker labels, no audio.
+#
+# Provenance (2026-12-06): boundaries were NOT hand-annotated by
+# listening. Speech onsets/offsets come from energy analysis of
+# the 16 kHz fixture (20 ms RMS frames, 0.005 threshold);
+# speaker labels come from the known script order, cross-checked
+# per speech block with ERes2Net embeddings against the isolated
+# speaker-{john,priya,marcus}-16k.wav references (same-speaker
+# cosine 0.57-0.91, cross-speaker <= 0.10 on every block). Two
+# boundaries fall inside continuous speech and are estimated
+# from identity probes over sub-windows plus the current sherpa
+# segmentation: Marcus->John at 45.50 s (+/- ~0.5 s) and
+# John->Priya at 50.83/51.20 s (+/- ~0.3 s). Energy edges are
+# good to roughly +/- 0.1 s. Treat every number scored against
+# this file as a smoke/regression gate, not an exact DER.
+#
+# Rows are speech regions: sentence pauses longer than ~0.5 s
+# split a turn into multiple rows for the same speaker; shorter
+# pauses are inside a row. That inconsistency is inherent to
+# the energy-derived estimate and is one more reason the gate
+# in tests/test_diarization_eval.py is loose.
+SPEAKER meeting-3speakers 1 0.120 2.460 <NA> <NA> JOHN <NA> <NA>
+SPEAKER meeting-3speakers 1 3.160 3.520 <NA> <NA> JOHN <NA> <NA>
+SPEAKER meeting-3speakers 1 7.260 6.780 <NA> <NA> PRIYA <NA> <NA>
+SPEAKER meeting-3speakers 1 14.600 7.300 <NA> <NA> MARCUS <NA> <NA>
+SPEAKER meeting-3speakers 1 22.400 0.820 <NA> <NA> JOHN <NA> <NA>
+SPEAKER meeting-3speakers 1 23.840 1.380 <NA> <NA> JOHN <NA> <NA>
+SPEAKER meeting-3speakers 1 25.760 4.980 <NA> <NA> JOHN <NA> <NA>
+SPEAKER meeting-3speakers 1 31.340 6.440 <NA> <NA> PRIYA <NA> <NA>
+SPEAKER meeting-3speakers 1 38.540 5.360 <NA> <NA> MARCUS <NA> <NA>
+SPEAKER meeting-3speakers 1 44.420 1.080 <NA> <NA> MARCUS <NA> <NA>
+SPEAKER meeting-3speakers 1 45.500 2.300 <NA> <NA> JOHN <NA> <NA>
+SPEAKER meeting-3speakers 1 48.440 2.390 <NA> <NA> JOHN <NA> <NA>
+SPEAKER meeting-3speakers 1 51.200 5.100 <NA> <NA> PRIYA <NA> <NA>
+SPEAKER meeting-3speakers 1 56.800 4.080 <NA> <NA> MARCUS <NA> <NA>

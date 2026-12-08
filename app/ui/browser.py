@@ -17,6 +17,7 @@ from app.config import AppConfig, DEFAULT_SEARCH_MODE, SEARCH_MODES
 from app.exports.llm_export import export_llm_markdown_from_session
 from app.storage.browser import (
     SessionSummary,
+    bm25_search_sessions,
     hybrid_search,
     list_session_summaries,
     list_sources,
@@ -49,9 +50,39 @@ def format_session_line(summary: SessionSummary) -> str:
     return f"{title}\n{meta}"
 
 
-def format_search_hit_line(hit: SemanticHit) -> str:
-    """One-line semantic/hybrid hit (pure function, no Qt needed)."""
-    return hit.display()
+def format_search_hit_line(hit: SemanticHit,
+                           summary: SessionSummary | None = None) -> str:
+    """One hit for the browser list, in plain language.
+
+    No scores, no folder names, no ``SPEAKER_xx`` labels: the row
+    shows the recording's human title and date, the time span, and
+    the matching words with speaker labels replaced by the names
+    the session knows (or "Speaker A/B/…" when a voice has no name
+    yet). Ranking still uses ``hit.score`` — it is just never
+    printed. Without a summary the title falls back to the
+    session id, so the function never fails for a missing folder.
+    """
+    from app.diarization.names import load_speaker_names
+    from app.storage.browser import (
+        humanize_speaker_labels,
+        library_row_lines,
+    )
+
+    snippet = hit.snippet
+    if summary is not None:
+        try:
+            names = load_speaker_names(summary.path)
+        except Exception:  # noqa: BLE001 — unmapped labels stay generic
+            names = {}
+        snippet = humanize_speaker_labels(snippet, names)
+        title = library_row_lines(summary)[0]
+    else:
+        title = hit.session_id
+    from app.transcription.exports import format_txt_timestamp
+
+    span = (f"{format_txt_timestamp(hit.start_s)}–"
+            f"{format_txt_timestamp(hit.end_s)}")
+    return f"{title} [{span}] {snippet}"
 
 
 if QT_AVAILABLE:
@@ -102,13 +133,11 @@ if QT_AVAILABLE:
             title.setObjectName("pageTitle")
             layout.addWidget(title)
             hint = QLabel(
-                "Sessions (newest first). Text search matches "
-                "transcript text, speaker names, session id and app "
-                "name; Semantic finds meaning (\"money\" finds the "
-                "budget discussion); Hybrid puts exact matches first. "
-                "Select a session and open it in the main window to "
-                "work on it — transcript, speakers and processing "
-                "all follow the opened session.")
+                "Search every recording by the words that were said, "
+                "or by meaning — “money” finds the budget discussion "
+                "even when nobody said the word. Pick a recording on "
+                "the left to read it, then open it in the main window "
+                "to work on it.")
             hint.setObjectName("hint")
             hint.setWordWrap(True)
             layout.addWidget(hint)
@@ -180,7 +209,7 @@ if QT_AVAILABLE:
             # Breathing room around the splitter handle — the two
             # panes used to sit hard against it.
             left_layout.setContentsMargins(0, 0, 8, 0)
-            sessions_label = QLabel("Sessions:")
+            sessions_label = QLabel("Recordings:")
             sessions_label.setObjectName("fieldLabel")
             left_layout.addWidget(sessions_label)
             self.session_list = QListWidget()
@@ -204,6 +233,8 @@ if QT_AVAILABLE:
             right_layout.addWidget(transcript_label)
             self.transcript_view = QTextEdit()
             self.transcript_view.setReadOnly(True)
+            self.transcript_view.setPlainText(
+                "Select a recording on the left to read what was said.")
             right_layout.addWidget(self.transcript_view)
             splitter.addWidget(right)
             splitter.setSizes([380, 720])
@@ -230,8 +261,12 @@ if QT_AVAILABLE:
             self.open_btn.clicked.connect(self._on_open_in_main_window)
             footer_row.addWidget(self.open_btn, 1)
             self.export_btn = QPushButton(
-                "Export selected session as LLM Markdown")
+                "Export selected recording as Markdown")
             self.export_btn.setMinimumHeight(40)
+            self.export_btn.setEnabled(False)
+            self.export_btn.setToolTip(
+                "Write the selected recording's transcript as a "
+                "Markdown file you can paste into an AI tool.")
             self.export_btn.clicked.connect(self._on_export_llm)
             footer_row.addWidget(self.export_btn, 1)
             layout.addLayout(footer_row)
@@ -375,6 +410,8 @@ if QT_AVAILABLE:
             self._row_summaries = []
             self._hits = []
             self.session_list.clear()
+            self.transcript_view.setPlainText(
+                "Select a recording on the left to read what was said.")
             if not query:
                 self._summaries = list_session_summaries(
                     root, source=selected_source,
@@ -383,16 +420,19 @@ if QT_AVAILABLE:
                 for summary in self._summaries:
                     self.session_list.addItem(self._format_row(summary))
                 if self._summaries:
+                    count = len(self._summaries)
                     self.status_label.setText(
-                        f"{len(self._summaries)} session(s) in {root}"
+                        f"{count} recording"
+                        f"{'' if count == 1 else 's'}"
                         f"{self._source_status_note()}")
                 else:
                     self.status_label.setText(
-                        "No sessions yet — record your first meeting "
+                        "No recordings yet — record your first meeting "
                         "and it will appear here."
                         if selected_source is None else
                         f"No {SOURCE_LABELS.get(selected_source, '')} "
-                        "sessions yet.")
+                        "recordings yet.")
+                self._update_open_button()
                 return
             if mode == "text":
                 self._summaries = search_sessions(
@@ -403,20 +443,21 @@ if QT_AVAILABLE:
                 for summary in self._summaries:
                     self.session_list.addItem(self._format_row(summary))
                 if self._summaries:
+                    count = len(self._summaries)
                     self.status_label.setText(
-                        f"{len(self._summaries)} session(s) match in {root}"
+                        f"{count} recording"
+                        f"{'' if count == 1 else 's'} match"
                         f"{self._source_status_note()}")
                 else:
                     self.status_label.setText(
-                        f"No sessions match “{query}” — try different "
+                        f"No recordings match “{query}” — try different "
                         "words, or switch to Semantic search.")
+                self._update_open_button()
                 return
-            # Semantic / hybrid: first use downloads the MiniLM
-            # model (~22 MB) and builds the index — say so first,
-            # so the window does not look frozen.
+            # Semantic / hybrid: first use builds the index — say so
+            # first, so the window does not look frozen.
             self.status_label.setText(
-                "Building search index — first use downloads the "
-                "MiniLM model (~22 MB)…")
+                "Searching by meaning — first use takes a moment…")
             from PyQt6.QtWidgets import QApplication
             QApplication.processEvents()
             try:
@@ -428,26 +469,32 @@ if QT_AVAILABLE:
                     hits = index.semantic_search(query)
             except ModelNotAvailableError as exc:
                 # Offline (or download failed): say so plainly and
-                # fall back to the substring search that always
-                # works, instead of showing an empty list.
-                # (search_sessions in hybrid mode falls back to
-                # text internally, so this cannot raise.)
-                self._summaries = search_sessions(
-                    root, query, mode="text",
-                    source=selected_source,
-                    speaker=selected_speaker)
+                # fall back to the BM25 lexical tier (stemmed,
+                # fuzzy names-dictionary aliases, no download)
+                # instead of showing an empty list.
+                self._summaries = [
+                    summary for summary in
+                    bm25_search_sessions(root, query)
+                    if (selected_source is None
+                        or summary.source == selected_source)
+                    and (not selected_speaker
+                         or any(name.strip().lower()
+                                == selected_speaker.strip().lower()
+                                for name in summary.speakers))]
                 self._row_summaries = list(self._summaries)
                 for summary in self._summaries:
                     self.session_list.addItem(self._format_row(summary))
                 if self._summaries:
+                    count = len(self._summaries)
                     self.status_label.setText(
-                        f"Semantic search unavailable: {exc} "
-                        f"Showing {len(self._summaries)} text "
-                        "match(es) instead.")
+                        f"Meaning search is unavailable: {exc} "
+                        f"Showing {count} text "
+                        f"match{'es' if count != 1 else ''} instead.")
                 else:
                     self.status_label.setText(
-                        f"No sessions match “{query}” — Semantic "
-                        f"search unavailable: {exc}")
+                        f"No recordings match “{query}” — meaning "
+                        f"search is unavailable: {exc}")
+                self._update_open_button()
                 return
             if selected_source is not None or selected_speaker is not None:
                 # Semantic / hybrid hits are per-chunk, not
@@ -469,8 +516,8 @@ if QT_AVAILABLE:
             summaries = {s.session_id: s
                          for s in list_session_summaries(root)}
             for hit in hits:
-                hit_text = format_search_hit_line(hit)
                 hit_summary = summaries.get(hit.session_id)
+                hit_text = format_search_hit_line(hit, hit_summary)
                 if hit_summary is not None and hit_summary.pinned:
                     hit_text = f"★ {hit_text}"
                 self.session_list.addItem(hit_text)
@@ -483,13 +530,16 @@ if QT_AVAILABLE:
             sessions = {h.session_id for h in hits}
             if hits:
                 self.status_label.setText(
-                    f"{len(hits)} chunk(s) in {len(sessions)} session(s) "
-                    f"— {mode} search{self._source_status_note()}")
+                    f"{len(hits)} matching passage"
+                    f"{'' if len(hits) == 1 else 's'} in "
+                    f"{len(sessions)} recording"
+                    f"{'' if len(sessions) == 1 else 's'}"
+                    f"{self._source_status_note()}")
             else:
                 self.status_label.setText(
-                    f"No matches for “{query}” in {mode.capitalize()} "
-                    "search — try different words, or switch to Text "
-                    "search.")
+                    f"No matches for “{query}” — try different words, "
+                    "or switch to Text search.")
+            self._update_open_button()
 
         def _on_search_changed(self, text: str) -> None:
             self._refresh(query=text)
@@ -524,7 +574,22 @@ if QT_AVAILABLE:
             return callable(getattr(parent, "load_session", None))
 
         def _update_open_button(self) -> None:
-            """Enable Open only for a selected session + a loadable parent."""
+            """Enable Open/Export only for a selected session.
+
+            Open also needs a loadable parent (the main window):
+            a standalone browser has nowhere to open into, so it
+            stays disabled with the reason in its tooltip instead
+            of failing on click. Export needs only a selection.
+            """
+            has_selection = self._selected_summary() is not None
+            self.export_btn.setEnabled(has_selection)
+            if not has_selection:
+                self.export_btn.setToolTip(
+                    "Select a recording first.")
+            else:
+                self.export_btn.setToolTip(
+                    "Write the selected recording's transcript as a "
+                    "Markdown file you can paste into an AI tool.")
             self.open_btn.setEnabled(self._can_open_in_main_window())
             if self._selected_summary() is None:
                 self.open_btn.setToolTip("Select a session first.")
@@ -577,7 +642,8 @@ if QT_AVAILABLE:
                         "first.)" if not has_json else
                         "(Transcript file exists but is empty.)")
             self.transcript_view.setPlainText(text)
-            self.status_label.setText(f"Showing {summary.session_id}")
+            title = format_session_line(summary).split("\n")[0]
+            self.status_label.setText(f"Showing {title}")
             self._update_open_button()
 
         def _on_export_llm(self) -> None:
@@ -591,7 +657,9 @@ if QT_AVAILABLE:
                 logger.exception("LLM export failed")
                 self.status_label.setText(f"Export failed: {exc}")
                 return
-            self.status_label.setText(f"LLM Markdown written to {path}")
+            self.status_label.setText(
+                f"Markdown export written: {path.name} — in the "
+                "recording's folder.")
             self._refresh(query=self.search_edit.text())
 
 

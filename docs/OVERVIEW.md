@@ -8,10 +8,9 @@ with — all locally. No cloud, no account, no GPU.
 
 The first time OffAir starts it shows this page's content once, in
 a welcome dialog: the flow above, the local-only promise, and the
-one-time downloads. The Whisper base model (~142 MB) and the
-sherpa diarization models (~33 MB) download once, on first use,
-then everything works offline. The dialog is shown once (a marker
-file, `onboarding_shown`, next to `settings.json`); you can read
+one-time downloads. The transcription and speaker-labelling
+models (~175 MB total) download once, on first use, then
+everything works offline. The dialog is shown once; you can read
 this page again any time in Help → Getting started.
 
 ## The normal flow
@@ -21,14 +20,14 @@ this page again any time in Help → Getting started.
    The microphone and system-audio devices are picked in
    Settings → "Recording devices" (the choice is read when a
    recording starts and is not saved).
-   Each session is a folder with `mic.wav`, `system.wav`,
-   `combined.wav` and `metadata.json`. See [Recording](PER_APP_CAPTURE.md).
+   Each recording is saved as its own folder in the output
+   folder. See [Recording](PER_APP_CAPTURE.md).
 2. **Transcribe.** After you stop, OffAir transcribes the session
    automatically (or press "Transcribe session" on the Session view
    to pick a different model). See [Transcription](TRANSCRIPTION.md).
-3. **Diarize.** The transcript is labelled with speakers — sherpa
-   mode by default, no account or token needed. See
-   [Diarization](DIARIZATION.md).
+3. **Label speakers.** The transcript is labelled with speakers —
+   no account or token needed. See
+   [Speaker labelling](DIARIZATION.md).
 4. **Name speakers.** Unknown voices become "Speaker A",
    "Speaker B", … until you name them on the People view; a name
    then applies to every past session. See
@@ -41,9 +40,9 @@ this page again any time in Help → Getting started.
 
 - **Sessions:** the output folder you chose (default
   `~/OffAir/recordings`), one folder per session.
-- **Settings:** `~/.offair/settings.json` (retention, theme,
+- **Settings:** your settings folder (retention, theme,
   auto-detect, models).
-- **Voice profiles:** `speakers.db` in the recordings root.
+- **Voice profiles:** in the recordings folder.
 
 ## People pages
 
@@ -67,7 +66,7 @@ the session when nothing is playing (a label prompt is offered
 there — none while recording, so the moment is never lost to
 typing). A bookmark whose audio was deleted by the retention rule
 renders disabled, with "audio deleted" in plain words. Bookmarks
-are stored in the session's `metadata.json`.
+are saved with the recording.
 
 ## Dictation
 
@@ -86,15 +85,16 @@ still transcribes the whole session.
 
 ## Enterprise cleanup (opt-in)
 
-On the Session view, **Enterprise-clean — transcript text leaves
-this machine** sends the transcript *text* to the Claude Code CLI
-(`claude -p`) on this machine and writes a third, explicitly
-labelled variant, **Enterprise-cleaned**, next to Original and
-Cleaned. Audio never leaves the machine, the verbatim transcript
-is never changed, and the run has progress and Cancel. It refuses
-to run unless enabled in Settings → "Pre-roll & enterprise
-cleanup" — the button says where to enable it. When the CLI is
-missing, a guided dialog says how to install it.
+On the Session view, **Clean up with cloud AI — transcript text
+leaves this machine** sends the transcript *text* to the Claude
+Code CLI (`claude -p`) on this machine and writes a third,
+explicitly labelled version, **Cleaned up with cloud AI**, next
+to Original (as spoken) and Cleaned up. Audio never leaves the
+machine, the as-spoken transcript is never changed, and the run
+has progress and Cancel. It refuses to run unless enabled in
+Settings → "Pre-roll & enterprise cleanup" — the button says
+where to enable it. When the CLI is missing, a guided dialog
+says how to install it.
 
 ## The waveform
 
@@ -133,18 +133,18 @@ that moment and highlight the segment being played.
   and source. A session tied to an Outlook item is named by the
   calendar event's subject and cannot be renamed; any other
   session can be renamed with the **Rename** button (the custom
-  name is stored in `metadata.json` and shows in the Library,
+  name is stored with the recording and shows in the Library,
   the Session view and search). **Delete** (button, Delete key,
   or right-click) removes a session permanently — audio,
   transcript, search entries and session record — after a
   confirmation; a session being recorded cannot be deleted.
   Search results stay in relevance order, without headers. The
   speaker filter in the Library search narrows by who spoke.
-- Live transcript items are grey and italic, marked
-  "provisional", until the finalize pass confirms them, and the
-  live status line names the Whisper model and the diarization
-  mode in use. No confidence number is ever shown — the engine
-  reports none.
+- Live transcript items are grey and italic — a draft, with
+  speaker names not final yet — until the finalize pass
+  confirms them. The draft line says so in plain words and
+  never names a model. No confidence number is ever shown —
+  the engine reports none.
 - The **Dark mode** checkbox in Settings switches light ↔ dark
   and remembers the choice. The tray icon (when the system has a
   tray) shows recording time in its tooltip, and its menu offers

@@ -109,9 +109,9 @@ ENTERPRISE_CLEAN_TXT = "transcript-enterprise-clean.txt"
 TRANSCRIPT_VARIANTS: tuple[str, ...] = ("original", "cleaned",
                                         "enterprise")
 TRANSCRIPT_VARIANT_LABELS: dict[str, str] = {
-    "original": "Original (verbatim)",
-    "cleaned": "Cleaned",
-    "enterprise": "Enterprise-cleaned",
+    "original": "Original (as spoken)",
+    "cleaned": "Cleaned up",
+    "enterprise": "Cleaned up with cloud AI",
 }
 #: Readable text file per variant (the file the toggle shows).
 #: "original" is the verbatim ``transcript.txt``; "cleaned" is
@@ -286,7 +286,8 @@ def _transcript_language(payload: dict) -> str:
 def _run_tinyfix_stage(payload: dict, cleaned_segments: list[Segment],
                        dictionary: NamesDictionary, mode: str,
                        checker, status_callback,
-                       total: CleanStats) -> str:
+                       total: CleanStats,
+                       use_gpu: bool = True) -> str:
     """Runs the tinyfix stage in place over ``cleaned_segments``.
 
     Returns "" when the stage ran, or the reason it was skipped.
@@ -304,7 +305,8 @@ def _run_tinyfix_stage(payload: dict, cleaned_segments: list[Segment],
 
             try:
                 checker = build_checker(
-                    mode=mode, status_callback=status_callback)
+                    mode=mode, status_callback=status_callback,
+                    use_gpu=use_gpu)
             except TinyfixUnavailableError as exc:
                 reason = f"unavailable: {exc}"
                 logger.warning("tinyfix skipped: %s", reason)
@@ -335,6 +337,7 @@ def clean_session(session_dir: str | Path,
                   tinyfix_mode: str = "careful",
                   tinyfix_checker=None,
                   tinyfix_status_callback=None,
+                  use_gpu: bool = True,
                   ) -> dict:
     """Clean a session's verbatim transcript into derived artifacts.
 
@@ -385,7 +388,8 @@ def clean_session(session_dir: str | Path,
     if tinyfix_enabled:
         total.tinyfix_skipped = _run_tinyfix_stage(
             payload, cleaned_segments, dictionary, tinyfix_mode,
-            tinyfix_checker, tinyfix_status_callback, total)
+            tinyfix_checker, tinyfix_status_callback, total,
+            use_gpu=use_gpu)
     else:
         total.tinyfix_skipped = "disabled"
     clean_payload = dict(payload)

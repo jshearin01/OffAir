@@ -120,8 +120,8 @@ def test_chooser_lists_newest_first_with_status_and_defaults_to_newest(
         assert [win.session_combo.itemData(i)
                 for i in range(win.session_combo.count())] == [
             str(full), str(transcribed), str(recorded)]
-        assert "Transcribed · Diarized · Speakers identified" in rows[0]
-        assert "Transcribed" in rows[1] and "Diarized" not in rows[1]
+        assert "Transcribed · Speakers labelled · Speakers identified" in rows[0]
+        assert "Transcribed" in rows[1] and "Speakers labelled" not in rows[1]
         assert "not transcribed yet" in rows[2]
         # Default: the most recent session is loaded, not just shown.
         assert win.session_combo.currentData() == str(full)
@@ -261,8 +261,15 @@ def test_load_session_fully_processed_shows_speakers(qapp, tmp_path):
         # no embeddings): Play works from the row's label, Confirm
         # stays disabled until Suggest regenerates live objects.
         assert win.suggestions_list.count() == 2
-        assert "SPEAKER_00: John" in win.suggestions_list.item(0).text()
-        assert "SPEAKER_01: Priya" in win.suggestions_list.item(1).text()
+        assert win.suggestions_list.item(0).text() == (
+            "Speaker A: John (likely match)")
+        assert win.suggestions_list.item(1).text() == (
+            "Speaker B: Priya (likely match)")
+        for i in range(2):
+            row = win.suggestions_list.item(i).text()
+            assert "confidence" not in row
+            assert "SPEAKER_" not in row
+            assert "fallback" not in row
         win.suggestions_list.setCurrentRow(0)
         win._update_buttons()
         assert win.play_suggestion_btn.isEnabled()
@@ -535,7 +542,9 @@ def test_no_last_session_text_in_source_or_ui(qapp, tmp_path):
                        win.suggest_btn, win.nearlive_btn, win.export_btn,
                        win.summarize_btn):
             assert "last session" not in button.text().lower()
-            assert "session" in button.text().lower()
+            assert ("session" in button.text().lower()
+                    or "recording" in button.text().lower()
+                    or "transcript" in button.text().lower())
     finally:
         win.close()
 
@@ -646,7 +655,7 @@ def test_library_delete_confirmed_removes_session_and_unloads_it(
         assert win.session_dir is None
         assert "No session loaded" in win.loaded_session_label.text()
         assert win.library_list.count() == 2  # header + remaining
-        assert "Deleted session" in win.statusBar().currentMessage()
+        assert "Recording deleted" in win.statusBar().currentMessage()
     finally:
         win.close()
 

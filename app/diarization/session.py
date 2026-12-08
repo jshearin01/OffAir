@@ -209,6 +209,7 @@ def diarize_session(session_dir: str | Path, *,
                     sherpa_model_dir: str | Path | None = None,
                     sherpa_expected_speakers: int | None = None,
                     sherpa_clustering_threshold: float | None = None,
+                    use_gpu: bool = True,
                     ) -> dict:
     """Diarize a transcribed session folder. Returns the diarization payload.
 
@@ -311,6 +312,7 @@ def diarize_session(session_dir: str | Path, *,
                 kwargs["expected_speakers"] = sherpa_expected_speakers
             if sherpa_clustering_threshold is not None:
                 kwargs["clustering_threshold"] = sherpa_clustering_threshold
+            kwargs["use_gpu"] = use_gpu
             engine = SherpaDiarizer(**kwargs)
         sherpa_result = engine.diarize(
             audio_path, progress_callback=progress_callback)

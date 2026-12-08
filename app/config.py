@@ -1,8 +1,11 @@
 """OffAir Phase 1 configuration — defaults and paths.
 
-CPU-only, Windows 10/11, Python 3.10+. No CUDA / GPU anywhere in this
-project. All values here are overridable; nothing is hard-coded in the
-capture or UI code.
+CPU-first, Windows 10/11, Python 3.10+. Everything runs on the CPU
+with the standard install; a graphics card is used only when the
+``use_gpu`` setting is on (the default) and an optional GPU provider
+package is installed — see app/compute.py and docs/GPU.md. All
+values here are overridable; nothing is hard-coded in the capture
+or UI code.
 """
 from __future__ import annotations
 
@@ -58,6 +61,16 @@ WHISPER_DEFAULT_MODEL: str = "base"
 PAST_WHISPER_DEFAULTS: tuple[str, ...] = ("small",)
 WHISPER_DEVICE: str = "cpu"
 WHISPER_COMPUTE_TYPE: str = "int8"
+
+# --- Graphics card (GPU) acceleration (Dec 6 2026) ---------------------------
+# "Use graphics card when available": ON by default, but only ever
+# an acceleration — with the standard (CPU-only) install, or on a
+# machine with no usable GPU provider, every model runs on the CPU
+# exactly as before. Turning it off pins everything to the CPU.
+# Provider selection, detection and fallback logging live in
+# app/compute.py; optional provider packages are documented in
+# docs/GPU.md. No GPU package is a hard dependency.
+USE_GPU_DEFAULT: bool = True
 
 # Per-model notes. "speed" is relative on the same CPU (tiny = fastest).
 # "params" / "size_mb" are the published Whisper figures.
@@ -203,6 +216,13 @@ EMBEDDING_DEFAULT_BACKEND: str = "auto"
 NEARLIVE_CHUNK_SECONDS: float = 25.0
 NEARLIVE_CHUNK_OVERLAP_SECONDS: float = 0.5
 NEARLIVE_DEFAULT_MODEL: str = "tiny"
+# Pause-aware near-live chunking (Dec 2026): cut live windows at
+# pauses/quiet valleys (3 s min / 6 s target / 14 s max, 2 s
+# overlap) instead of fixed 25 s windows, so the live transcript
+# trails the call by seconds rather than ~25 s. When on,
+# nearlive_chunk_seconds is ignored. Default set from the fixture
+# A/B recorded in docs/TRANSCRIPTION.md.
+NEARLIVE_PAUSE_CHUNKING_DEFAULT: bool = False
 
 # --- Settings persistence (PRD Phase 5) --------------------------------------
 # Settings are stored as JSON in ~/.offair/settings.json (the user
@@ -263,6 +283,24 @@ TINYFIX_MODES: tuple[str, ...] = ("balanced", "careful")
 #: shipped default here is careful because a default-on stage
 #: must do no harm to correct text first.
 TINYFIX_DEFAULT_MODE: str = "careful"
+
+# --- Silero VAD gate (Dec 6 2026) -------------------------------------------
+# Whole-file transcription is gated by a Silero VAD model
+# (app/transcription/vad.py): only speech regions are fed to
+# faster-whisper, so silence is not transcribed (Whisper
+# hallucinates closings on it). ON by default — measured
+# Dec 6 2026 on the 61.3 s fixture with base: WER identical
+# with and without the gate (7.0%, 14/199 edits), and a 30 s
+# digital-silence file that hallucinated "You" without the
+# gate produced no segments with it (docs/TRANSCRIPTION.md).
+# The ~2.2 MB ONNX model downloads once on first use into
+# ~/.offair/models/silero-vad/ and is hash-verified; while it
+# is absent or cannot be fetched, transcription falls back
+# to the whole file exactly as before. Near-live chunked
+# transcription is not gated. Config-only for now (no
+# Settings checkbox): set "vad_enabled": false in
+# ~/.offair/settings.json to turn the gate off.
+VAD_DEFAULT_ENABLED: bool = True
 
 # --- Semantic search (Nov 8 2026) -------------------------------------------
 # Transcript search modes: "text" (Phase 5 substring search), "semantic"
@@ -409,7 +447,12 @@ class AppConfig:
     # wins over detection (the only way to name a source no
     # process identifies, e.g. a Claude Code session).
     default_source: str | None = None
-    # Transcription (Phase 2): faster-whisper model, CPU/int8 only.
+    # Graphics card (Dec 6 2026): use it when an optional GPU
+    # provider package is installed; CPU otherwise, always.
+    # See USE_GPU_DEFAULT above and app/compute.py.
+    use_gpu: bool = USE_GPU_DEFAULT
+    # Transcription (Phase 2): faster-whisper model (CPU/int8 by
+    # default; CUDA when use_gpu and an NVIDIA GPU is present).
     whisper_model: str = WHISPER_DEFAULT_MODEL
     # Whether the user explicitly picked whisper_model in Settings
     # (Nov 20 2026, Item 8). The model default must NOT carry over
@@ -447,6 +490,7 @@ class AppConfig:
     # Near-live (Phase 4): enabled flag + chunk length (5–60 s).
     near_live_enabled: bool = False
     nearlive_chunk_seconds: float = NEARLIVE_CHUNK_SECONDS
+    nearlive_pause_chunking: bool = NEARLIVE_PAUSE_CHUNKING_DEFAULT
     # UI theme: "light" (default — the clean, airy consumer look)
     # or "dark" (equally finished alternative).
     theme: str = DEFAULT_THEME
@@ -486,6 +530,12 @@ class AppConfig:
     # config_from_settings(). Re-enabling in Settings sets the
     # flag and the choice persists.
     tinyfix_enabled_explicit: bool = False
+    # Silero VAD gate before whole-file transcription
+    # (Dec 6 2026): ON by default, measured neutral on the
+    # fixture and removing silence hallucinations. Falls
+    # back to whole-file transcription while the model is
+    # absent. See app/transcription/vad.py.
+    vad_enabled: bool = VAD_DEFAULT_ENABLED
     # Semantic transcript search (Nov 8 2026): default search mode
     # for the Recording Browser ("hybrid" = exact matches first,
     # then meaning; "text" = Phase 5 substring search; "semantic" /
@@ -638,7 +688,7 @@ _SETTINGS_KEYS: tuple[str, ...] = (
     "sherpa_clustering_threshold",
     "embedding_backend",
     "hf_token_configured", "near_live_enabled",
-    "nearlive_chunk_seconds", "theme",
+    "nearlive_chunk_seconds", "nearlive_pause_chunking", "theme",
     "ollama_enabled", "ollama_model", "ollama_base_url",
     "transcript_polish_enabled",
     "enterprise_cleanup_enabled", "enterprise_cleanup_timeout_seconds",
@@ -649,6 +699,7 @@ _SETTINGS_KEYS: tuple[str, ...] = (
     "outlook_link_enabled", "default_source",
     "disk_warning_threshold_bytes", "preroll_enabled", "preroll_seconds",
     "tinyfix_enabled", "tinyfix_mode", "tinyfix_enabled_explicit",
+    "use_gpu", "vad_enabled",
 )
 
 
@@ -674,6 +725,7 @@ def settings_to_dict(config: AppConfig) -> dict:
         "hf_token_configured": bool(config.hf_token_configured),
         "near_live_enabled": bool(config.near_live_enabled),
         "nearlive_chunk_seconds": float(config.nearlive_chunk_seconds),
+        "nearlive_pause_chunking": bool(config.nearlive_pause_chunking),
         "theme": config.theme,
         "ollama_enabled": bool(config.ollama_enabled),
         "ollama_model": config.ollama_model,
@@ -705,6 +757,8 @@ def settings_to_dict(config: AppConfig) -> dict:
         "tinyfix_enabled": bool(config.tinyfix_enabled),
         "tinyfix_mode": config.tinyfix_mode,
         "tinyfix_enabled_explicit": bool(config.tinyfix_enabled_explicit),
+        "use_gpu": bool(config.use_gpu),
+        "vad_enabled": bool(config.vad_enabled),
     }
 
 
@@ -730,12 +784,14 @@ def config_from_settings(data: dict) -> AppConfig:
             elif key == "sherpa_clustering_threshold":
                 kwargs[key] = float(value)
             elif key in ("hf_token_configured", "near_live_enabled",
+                         "nearlive_pause_chunking",
                          "ollama_enabled", "auto_process_recordings",
                          "auto_detect_teams", "outlook_link_enabled",
                          "transcript_polish_enabled",
                          "enterprise_cleanup_enabled",
                          "whisper_model_explicit", "preroll_enabled",
-                         "tinyfix_enabled", "tinyfix_enabled_explicit"):
+                         "tinyfix_enabled", "tinyfix_enabled_explicit",
+                         "use_gpu", "vad_enabled"):
                 kwargs[key] = bool(value)
             elif key == "enterprise_cleanup_timeout_seconds":
                 kwargs[key] = float(value)

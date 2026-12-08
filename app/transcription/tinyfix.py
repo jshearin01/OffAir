@@ -37,6 +37,7 @@ from app.transcription.tinyfix_engine import (
     WrongWordChecker,
     parse_word_list,
 )
+from app.compute import create_onnx_session
 
 logger = logging.getLogger(__name__)
 
@@ -177,15 +178,16 @@ class OnnxModel:
     expects: int64 [batch,16] / [batch,4] / [batch,9] in, float32
     [batch,9] scores out."""
 
-    def __init__(self, model_path: Path) -> None:
+    def __init__(self, model_path: Path, *,
+                 use_gpu: bool = True) -> None:
         try:
             import onnxruntime as ort
         except ImportError as exc:
             raise TinyfixUnavailableError(
                 "onnxruntime is not installed; tinyfix is unavailable"
             ) from exc
-        self._session = ort.InferenceSession(
-            str(model_path), providers=["CPUExecutionProvider"])
+        self._session = create_onnx_session(
+            model_path, use_gpu=use_gpu, label="tinyfix model")
 
     def run(self, *, left, right, candidates):
         import numpy as np
@@ -208,14 +210,15 @@ class TinyfixChecker:
     corrected text so far, and fixes never overlapping."""
 
     def __init__(self, directory: Path, *, mode: str = "careful",
-                 model=None) -> None:
+                 model=None, use_gpu: bool = True) -> None:
         directory = Path(directory)
         vocab = _load_text(directory / VOCAB_FILE)
         confusions = _load_text(directory / CONFUSIONS_FILE)
         words = parse_word_list(
             (directory / WORDS_FILE).read_text(encoding="utf-8"))
         if model is None:
-            model = OnnxModel(directory / MODEL_FILE)
+            model = OnnxModel(directory / MODEL_FILE,
+                              use_gpu=use_gpu)
         wrong_word = WrongWordChecker(
             model, vocab, confusions,
             settings=WRONG_WORD_MODES[mode])
@@ -363,14 +366,16 @@ class TinyfixChecker:
 
 
 def build_checker(*, mode: str = "careful", model_dir_override=None,
-                  status_callback=None, model=None) -> TinyfixChecker:
+                  status_callback=None, model=None,
+                  use_gpu: bool = True) -> TinyfixChecker:
     """Builds a checker, downloading the model on first use.
     Raises :class:`TinyfixUnavailableError` on any failure,
     including missing or unreadable cached files."""
     directory = (Path(model_dir_override) if model_dir_override
                  else ensure_model_files(status_callback))
     try:
-        return TinyfixChecker(directory, mode=mode, model=model)
+        return TinyfixChecker(directory, mode=mode, model=model,
+                              use_gpu=use_gpu)
     except OSError as exc:
         raise TinyfixUnavailableError(
             f"tinyfix model files unreadable in {directory}: {exc}"
