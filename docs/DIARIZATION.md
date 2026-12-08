@@ -59,3 +59,66 @@ Neither default moved: 0.5 and 0.6 produced identical results,
 0.4 over-segmented, and the match thresholds were
 indistinguishable on clean clusters. Real-meeting validation is
 still the open gate — the fixture is clean synthetic speech.
+
+## Measuring diarization quality (DER / JER / cpWER)
+
+Threshold and clustering changes are measured with the scorer
+in `tests/diarization_eval.py` (stdlib only, local-only,
+deterministic), not eyeballed from turn counts. It computes
+DER (miss + false alarm + confusion over reference speech,
+optimal speaker mapping, 0.25 s collar around reference
+boundaries by default, strict collar-0 numbers alongside),
+JER, and cpWER when speaker-attributed word transcripts are
+supplied for both sides (`--ref-words` / `--hyp-words`; with
+no word timings cpWER is reported as `null`, never invented).
+
+Score the current sherpa pipeline on the fixture:
+
+```sh
+python tests/diarization_eval.py score-fixture \
+    --manifest tests/fixtures/diarization_eval_manifest.json \
+    --fixture meeting-3speakers
+```
+
+Or score any hypothesis RTTM (for example from a threshold
+experiment) against the same reference:
+
+```sh
+python tests/diarization_eval.py score \
+    --manifest tests/fixtures/diarization_eval_manifest.json \
+    --fixture meeting-3speakers --hypothesis hyp.rttm
+```
+
+**Held-out rule.** Scoring requires the manifest
+(`tests/fixtures/diarization_eval_manifest.json`), the manifest
+must declare at least one `heldOut` fixture, and the fixture
+being scored must itself be declared `heldOut`. Scoring a
+`development` (tuning) fixture, an undeclared fixture, or
+scoring with no manifest is an error. Tune on development
+fixtures; validate on held-out ones.
+
+**Ground truth.** `tests/fixtures/meeting-3speakers.rttm`
+(timings and speaker labels only, no audio; the fixture audio
+stays local and uncommitted) is *estimated*, not
+hand-annotated: speech boundaries from energy analysis of the
+16 kHz fixture, labels from the script order cross-checked
+with ERes2Net identity probes, two intra-speech boundaries
+estimated to ±0.3–0.5 s — see the file header for the full
+provenance. One more caveat: this fixture was the tuning
+fixture for the November 2026 threshold sweep, so scores
+against it are a smoke/regression gate for future changes,
+not an unbiased generalisation estimate. It is held out from
+now on; the next tuning round needs a development fixture (or
+a fresh held-out one) before it starts.
+
+**First measured numbers** (6 December 2026, sherpa threshold
+0.5, estimated ground truth above): DER 2.1% at a 0.25 s
+collar (miss 0.0%, false alarm 0.9%, confusion 1.1%), JER
+0.033; strict collar-0 DER 10.7% (mostly false alarm from
+turns spanning silence gaps), JER 0.112. Mapping was
+SPEAKER_00→John, 01→Priya, 02→Marcus, 9 turns, 3 speakers.
+`tests/test_diarization_eval.py` re-runs this end to end as a
+loose smoke gate (DER < 0.10, JER < 0.15) and skips when the
+fixture audio or sherpa models are absent. No benchmark
+beyond this first scorer run is claimed; real-meeting
+validation remains the open gate above.

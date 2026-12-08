@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "fixtures": [
+    {
+      "id": "meeting-3speakers",
+      "split": "heldOut",
+      "groundTruth": "estimated",
+      "audio": "meeting-3speakers-16k.wav",
+      "referenceRTTM": "meeting-3speakers.rttm",
+      "notes": "Estimated ground truth (energy-derived boundaries, script-order labels, identity cross-checked; see the RTTM header). Audio is local-only and never committed. Historical caveat: this fixture was the tuning fixture for the shipped sherpa threshold 0.5 / ECAPA 0.55 sweep on 2026-11-21, so scores against it are a smoke/regression gate for future changes, not an unbiased generalisation estimate. From now on it is held out: tune on a development fixture, validate here, or add a fresh held-out fixture before the next tuning round."
+    }
+  ]
+}

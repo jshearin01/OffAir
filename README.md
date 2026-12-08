@@ -12,7 +12,11 @@ account. Audio, transcripts and voice profiles never leave the machine.
 - **Records** a call to separate microphone and system-audio tracks
   (48 kHz mono), plus a mixed track and a `metadata.json` per session.
 - **Transcribes** with faster-whisper on CPU (int8), to timestamped
-  `transcript.json` / `.txt` / `.srt`.
+  `transcript.json` / `.txt` / `.srt`. Whole-file transcription is
+  gated by a small Silero VAD model so silence is not transcribed
+  (Whisper hallucinates closings on it); while that model is absent
+  it falls back to transcribing the whole file. See
+  [docs/TRANSCRIPTION.md](docs/TRANSCRIPTION.md).
 - **Diarizes** — labels each transcript segment with a speaker — in
   three modes: instant You/Remote, full multi-speaker, or sherpa
   (multi-speaker, no account or token needed).
