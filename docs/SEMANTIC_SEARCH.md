@@ -18,7 +18,9 @@ query                →  same embedding → cosine similarity → ranked hits
   (`onnx/model_quint8_avx2.onnx`, 23.0 MB) + `vocab.txt`
   (232 KB), downloaded once from public Hugging Face (no token /
   login) into `~/.offair/models/all-MiniLM-L6-v2/`. Run with
-  onnxruntime on CPU. No torch, no transformers, no cloud.
+  onnxruntime (CPU by default; graphics card when an optional
+  provider package is installed — see [GPU.md](GPU.md)). No torch,
+  no transformers, no cloud.
 - **Tokenizer:** a small pure-Python BERT WordPiece implementation
   (`WordPieceTokenizer` in `app/storage/semantic_search.py`) —
   lowercase, strip accents, split on whitespace/punctuation, greedy

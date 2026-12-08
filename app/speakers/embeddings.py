@@ -62,6 +62,8 @@ from pathlib import Path
 
 import numpy as np
 
+from app.compute import (log_sherpa_provider, onnx_providers,
+                         sherpa_provider)
 from app.diarization.simple import load_wav_mono
 
 logger = logging.getLogger("offair.speakers.embeddings")
@@ -248,7 +250,9 @@ class OnnxEcapaEmbeddingExtractor:
     backend = "onnx-ecapa-v1"
     dim = ECAPA_DIM
 
-    def __init__(self, model: str = ONNX_ECAPA_MODEL) -> None:
+    def __init__(self, model: str = ONNX_ECAPA_MODEL, *,
+                 use_gpu: bool = True) -> None:
+        self.use_gpu = bool(use_gpu)
         # ``model`` is a speakeronnx registry alias (default) or an
         # absolute path to a .onnx file.
         self.model = model
@@ -268,7 +272,33 @@ class OnnxEcapaEmbeddingExtractor:
             ) from exc
         logger.info("Loading ONNX ECAPA model %s (source %s) …",
                     self.model, ONNX_ECAPA_SOURCE)
-        self._embedder = SpeakerEmbedder(model=self.model)
+        providers = onnx_providers(self.use_gpu)
+        try:
+            self._embedder = SpeakerEmbedder(model=self.model,
+                                             providers=providers)
+        except Exception as exc:
+            if providers == ["CPUExecutionProvider"]:
+                raise
+            logger.warning(
+                "ONNX ECAPA: GPU provider(s) %s failed (%s) — "
+                "falling back to CPU", providers[:-1], exc)
+            providers = ["CPUExecutionProvider"]
+            self._embedder = SpeakerEmbedder(model=self.model,
+                                             providers=providers)
+        # speakeronnx keeps the session private; report what
+        # engaged when it is reachable, else what was requested.
+        session = getattr(self._embedder, "_session", None)
+        actual = (list(session.get_providers())
+                  if session is not None else providers)
+        if any(p != "CPUExecutionProvider" for p in actual):
+            logger.info("ONNX ECAPA: running on graphics card via %s",
+                        actual[0])
+        elif any(p != "CPUExecutionProvider" for p in providers):
+            logger.warning(
+                "ONNX ECAPA: GPU provider(s) %s requested but only "
+                "%s engaged — running on CPU", providers, actual)
+        else:
+            logger.info("ONNX ECAPA: running on CPU")
         return self._embedder
 
     def extract(self, wav_path: str | Path,
@@ -400,7 +430,9 @@ class SherpaEres2NetEmbeddingExtractor:
     backend = "sherpa-eres2net-v1"
     dim = ECAPA_DIM
 
-    def __init__(self, model_path: str | Path | None = None) -> None:
+    def __init__(self, model_path: str | Path | None = None, *,
+                 use_gpu: bool = True) -> None:
+        self.use_gpu = bool(use_gpu)
         # Explicit .onnx path, or None = the shared sherpa model dir
         # (downloaded on first use if missing).
         self.model_path = Path(model_path) if model_path else None
@@ -424,8 +456,11 @@ class SherpaEres2NetEmbeddingExtractor:
             from app.diarization.sherpa import ensure_sherpa_models
             _seg, model = ensure_sherpa_models()
         logger.info("Loading sherpa ERes2Net model %s …", model)
+        provider = sherpa_provider(self.use_gpu)
+        log_sherpa_provider("Sherpa ERes2Net embeddings", provider)
         config = sherpa_onnx.SpeakerEmbeddingExtractorConfig(
-            model=str(model), num_threads=2, debug=0)
+            model=str(model), num_threads=2, debug=0,
+            provider=provider)
         if not config.validate():
             raise RuntimeError(
                 "sherpa-onnx rejected the ERes2Net extractor config — "
@@ -621,7 +656,8 @@ EMBEDDING_BACKEND_NAMES: tuple[str, ...] = (
 )
 
 
-def get_extractor(backend: str = "auto", token: str | None = None):
+def get_extractor(backend: str = "auto", token: str | None = None,
+                  use_gpu: bool = True):
     """Return the extractor for ``backend`` (lazy — no model loads).
 
     * ``"auto"`` — :func:`get_default_extractor`.
@@ -638,13 +674,13 @@ def get_extractor(backend: str = "auto", token: str | None = None):
     ``backend`` with the embedding.
     """
     if backend == "auto":
-        return get_default_extractor(token=token)
+        return get_default_extractor(token=token, use_gpu=use_gpu)
     if backend == "speechbrain-ecapa":
         return SpeechBrainEcapaEmbeddingExtractor()
     if backend == "onnx-ecapa":
-        return OnnxEcapaEmbeddingExtractor()
+        return OnnxEcapaEmbeddingExtractor(use_gpu=use_gpu)
     if backend == "sherpa-eres2net":
-        return SherpaEres2NetEmbeddingExtractor()
+        return SherpaEres2NetEmbeddingExtractor(use_gpu=use_gpu)
     if backend == "pyannote":
         return PyannoteEmbeddingExtractor(token=token)
     if backend == "fallback-spectral-v1":
@@ -678,7 +714,8 @@ def _speakeronnx_importable() -> bool:
     return True
 
 
-def get_default_extractor(token: str | None = None):
+def get_default_extractor(token: str | None = None,
+                          use_gpu: bool = True):
     """Return the best available extractor, and say which one it is.
 
     SpeechBrain ECAPA when torch + speechbrain import, otherwise
@@ -692,7 +729,7 @@ def get_default_extractor(token: str | None = None):
     if _speechbrain_importable():
         return SpeechBrainEcapaEmbeddingExtractor()
     if _speakeronnx_importable():
-        return OnnxEcapaEmbeddingExtractor()
+        return OnnxEcapaEmbeddingExtractor(use_gpu=use_gpu)
     logger.info("No ECAPA backend importable — using the fallback "
                 "spectral extractor (not a voice fingerprint)")
     return FallbackEmbeddingExtractor()

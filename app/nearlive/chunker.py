@@ -392,6 +392,7 @@ class ChunkedTranscriber:
                  pause_chunking: bool = False,
                  model: str = NEARLIVE_DEFAULT_MODEL,
                  engine: TranscriptionEngine | None = None,
+                 use_gpu: bool = True,
                  on_chunk=None, on_segment=None,
                  is_cancelled: Callable[[], bool] | None = None) -> None:
         if not MIN_CHUNK_SECONDS <= chunk_seconds <= MAX_CHUNK_SECONDS:
@@ -411,6 +412,7 @@ class ChunkedTranscriber:
         self.pause_chunking = bool(pause_chunking)
         self.model = model
         self._engine = engine
+        self.use_gpu = bool(use_gpu)
         self.on_chunk = on_chunk
         self.on_segment = on_segment
         # Passed through to the engine per chunk (see
@@ -454,7 +456,8 @@ class ChunkedTranscriber:
     # ------------------------------------------------------------ engine ---
     def _get_engine(self) -> TranscriptionEngine:
         if self._engine is None:
-            self._engine = TranscriptionEngine(model_size=self.model)
+            self._engine = TranscriptionEngine(
+                model_size=self.model, use_gpu=self.use_gpu)
         return self._engine
 
     def unload(self) -> None:

@@ -1,7 +1,10 @@
 # Transcription
 
-OffAir transcribes with **faster-whisper on CPU (int8)** — no GPU,
-no CUDA, no cloud. Stopping a recording always finalizes the
+OffAir transcribes with **faster-whisper, CPU (int8) by default**
+— no cloud. On a machine with an NVIDIA GPU it uses CUDA instead
+when "Use graphics card when available" is on, falling back to
+CPU (loudly, in the log) if that fails; see [GPU.md](GPU.md).
+Stopping a recording always finalizes the
 transcript (live chunks + tail, or the whole file when there is no
 live state) — that happens whether or not auto-processing is on.
 The auto-process setting gates only what follows the transcript:
@@ -176,7 +179,7 @@ derived cleaned/polished copies are separate files (see
 
 ## How long it takes
 
-CPU-only, so a meeting takes a fraction of its own length to
+On CPU a meeting takes a fraction of its own length to
 transcribe — roughly 13% of real time on a modern laptop for
 `base` (the default since Nov 19 2026; measured real-time factors
 and per-model timings are in [CPU_TIMES.md](CPU_TIMES.md)). The progress bar on the Session view

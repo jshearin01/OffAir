@@ -1,8 +1,11 @@
-"""Transcription engine — faster-whisper on CPU with int8 quantization.
+"""Transcription engine — faster-whisper, CPU/int8 by default.
 
-PRD Phase 2. CPU-only by construction: ``device`` is forced to ``"cpu"``
-and ``compute_type`` defaults to ``"int8"``; any attempt to request a GPU
-device raises :class:`ValueError`. Model loading is lazy (nothing is
+PRD Phase 2. CPU-first: with no NVIDIA GPU (or ``use_gpu`` off) the
+model loads on ``"cpu"`` with ``"int8"`` exactly as before; when
+CTranslate2 sees a CUDA device and ``use_gpu`` is on, it loads on
+the graphics card instead and falls back to CPU — loudly, in the
+log — if that fails (see app/compute.py). Model loading is lazy
+(nothing is
 downloaded or loaded at import time) and :meth:`TranscriptionEngine.unload`
 frees the model so a low-RAM machine can reclaim memory between runs.
 
@@ -40,6 +43,7 @@ from app.config import (
     WHISPER_MODELS,
     load_settings,
 )
+from app.compute import whisper_device
 from app.storage.sessions import COMBINED_FILE, MIC_FILE
 
 logger = logging.getLogger("offair.transcription")
@@ -179,7 +183,7 @@ def whisper_model_cached(model_size: str,
 
 
 class TranscriptionEngine:
-    """faster-whisper transcription, CPU + int8 only.
+    """faster-whisper transcription (CPU/int8, CUDA when available).
 
     ``model`` is an injectable faster-whisper ``WhisperModel`` (or a fake
     with the same ``transcribe()`` interface) — tests pass a fake so no
@@ -197,8 +201,9 @@ class TranscriptionEngine:
     """
 
     def __init__(self, model_size: str = WHISPER_DEFAULT_MODEL, *,
-                 device: str = WHISPER_DEVICE,
-                 compute_type: str = WHISPER_COMPUTE_TYPE,
+                 device: str | None = None,
+                 compute_type: str | None = None,
+                 use_gpu: bool = True,
                  download_root: str | Path | None = None,
                  model=None,
                  vad_enabled: bool | None = None,
@@ -207,12 +212,19 @@ class TranscriptionEngine:
             raise ValueError(
                 f"unknown Whisper model {model_size!r}; supported: "
                 f"{sorted(WHISPER_MODELS)}")
-        if device != "cpu":
+        if device not in (None, "cpu", "cuda"):
             raise ValueError(
-                f"OffAir is CPU-only: device must be 'cpu', got {device!r}")
+                f"device must be 'cpu', 'cuda' or None (auto), "
+                f"got {device!r}")
         self.model_size = model_size
-        self.device = device
-        self.compute_type = compute_type
+        # ``device``/``compute_type`` report what actually loaded;
+        # until then they hold the CPU defaults (also what an
+        # injected test model reports in transcript.json).
+        self.device = device or WHISPER_DEVICE
+        self.compute_type = compute_type or WHISPER_COMPUTE_TYPE
+        self._pinned_device = device
+        self._pinned_compute_type = compute_type
+        self.use_gpu = bool(use_gpu)
         self.download_root = str(download_root) if download_root else None
         self._model = model  # injected (tests) or None -> lazy-load real one
         if vad_enabled is None:
@@ -235,14 +247,45 @@ class TranscriptionEngine:
         except ImportError as exc:
             raise RuntimeError(
                 "faster-whisper is not installed — install it with "
-                "`pip install -r requirements.txt` (CPU-only, no CUDA)."
+                "`pip install -r requirements.txt`."
             ) from exc
-        logger.info("Loading Whisper model %r (cpu, %s) …",
-                    self.model_size, self.compute_type)
-        self._model = WhisperModel(
-            self.model_size, device="cpu",
-            compute_type=self.compute_type,
-            download_root=self.download_root)
+        if self._pinned_device is not None:
+            device = self._pinned_device
+            compute_type = self._pinned_compute_type or (
+                "int8_float16" if device == "cuda"
+                else WHISPER_COMPUTE_TYPE)
+        elif self.use_gpu:
+            device, compute_type = whisper_device(True)
+            if self._pinned_compute_type is not None:
+                compute_type = self._pinned_compute_type
+        else:
+            device = WHISPER_DEVICE
+            compute_type = (self._pinned_compute_type
+                            or WHISPER_COMPUTE_TYPE)
+        logger.info("Loading Whisper model %r (%s, %s) …",
+                    self.model_size, device, compute_type)
+        try:
+            model = WhisperModel(
+                self.model_size, device=device,
+                compute_type=compute_type,
+                download_root=self.download_root)
+        except Exception as exc:
+            if device == "cpu":
+                raise
+            logger.warning(
+                "Whisper model failed to load on the graphics card "
+                "(%s, %s: %s) — falling back to CPU",
+                device, compute_type, exc)
+            device, compute_type = WHISPER_DEVICE, WHISPER_COMPUTE_TYPE
+            model = WhisperModel(
+                self.model_size, device=device,
+                compute_type=compute_type,
+                download_root=self.download_root)
+        self.device = device
+        self.compute_type = compute_type
+        logger.info("Whisper model %r running on %s (%s)",
+                    self.model_size, device, compute_type)
+        self._model = model
         return self._model
 
     def unload(self) -> None:
@@ -417,7 +460,7 @@ class TranscriptionEngine:
         audio_path = result.audio_path
         payload = {
             "model": result.model,
-            "device": "cpu",
+            "device": self.device,
             "compute_type": self.compute_type,
             "language": language,
             "audio_file": audio_path.name if audio_path is not None else None,
