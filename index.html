@@ -189,19 +189,19 @@ footer a:hover{color:var(--text)}
     <h1 id="hero-h">Your meetings, recorded and searchable — on your machine only.</h1>
     <p>OffAir records Teams, Zoom, and other calls to separate mic and system-audio tracks, transcribes them, tells speakers apart, and learns to recognise the people you meet with. Audio, transcripts, and voice profiles never leave the machine.</p>
     <div class="hero-cta">
-      <a class="btn btn-primary" href="https://github.com/jshearin01/OffAir/releases/latest">Download OffAir 2.1</a>
+      <a class="btn btn-primary" href="https://github.com/jshearin01/OffAir/releases/latest">Download OffAir 2.2</a>
       <a class="btn" href="https://github.com/jshearin01/OffAir">View on GitHub</a>
     </div>
-    <p class="hero-note">Current release v2.1.0 · Windows 10/11 (.exe) · macOS Apple Silicon (.dmg) · Linux x86_64 (.tar.gz) · Free &amp; open source (MIT)</p>
+    <p class="hero-note">Current release v2.2.0 · Windows 10/11 (.exe) · macOS Apple Silicon (.dmg) · Linux x86_64 (.tar.gz) · Free &amp; open source (MIT)</p>
     <div class="hero-shot">
       <img src="assets/main-window-dark.png" alt="OffAir main window in the Obsidian Studio dark theme: full-height vector sidebar rail, Capture studio card with segmented LED level meters, Record/Pause/Stop buttons, and elevated Live transcript stage." width="1280" height="800">
-      <p class="caption">OffAir 2.0&rsquo;s Obsidian Studio Record view. Screenshot rendered offscreen from the real app — on a machine with audio hardware the device lists show your mic and loopback devices.</p>
+      <p class="caption">OffAir&rsquo;s Obsidian Studio Record view. Screenshot rendered offscreen from the real app — on a machine with audio hardware the device lists show your mic and loopback devices.</p>
     </div>
     <div class="trust" aria-label="Key facts">
       <div><b>0</b><span>network calls for core recording, transcription, diarization &amp; speaker learning</span></div>
       <div><b>24&nbsp;h</b><span>default audio retention — transcripts are always kept</span></div>
       <div><b>13</b><span>MCP tools for agents: search the archive, schedule recordings</span></div>
-      <div><b>CPU-only</b><span>no GPU or CUDA needed; runs on 8–16&nbsp;GB RAM</span></div>
+      <div><b>CPU-first</b><span>no GPU needed; optional CoreML, MLX, DirectML &amp; CUDA</span></div>
     </div>
   </section>
 
@@ -211,8 +211,8 @@ footer a:hover{color:var(--text)}
     <p class="lede">Record, transcribe, diarize, name speakers, and search — each step on-device, in a background thread, so the UI stays responsive.</p>
     <div class="grid">
       <article class="card"><span class="glyph" aria-hidden="true">●</span><h3>Record one app — or everything</h3><p>Per-app capture records only the picked app&rsquo;s audio (Teams by default); system-wide loopback is the fallback. Mic and system audio land as separate tracks, plus a mix.</p></article>
-      <article class="card"><span class="glyph" aria-hidden="true">≣</span><h3>Transcribe on CPU</h3><p>faster-whisper (int8) turns a 30-minute meeting into a timestamped transcript in about 4 minutes on a 4-core machine. Live transcription grows while you record.</p></article>
-      <article class="card"><span class="glyph" aria-hidden="true">◉</span><h3>Speakers, learned across calls</h3><p>Diarization labels every segment; voices are recognised from call to call. Unnamed voices become &ldquo;Speaker A&rdquo;, &ldquo;Speaker B&rdquo; until you name them — then the name applies to every past session.</p></article>
+      <article class="card"><span class="glyph" aria-hidden="true">≣</span><h3>Fast local ASR — Whisper &amp; Parakeet</h3><p>Choose Whisper (<code>tiny</code>–<code>large-v3-turbo</code>, <code>distil-large-v3</code>) or NVIDIA Parakeet TDT 0.6B v2/v3 (ONNX int8). Runs on CPU by default and accelerates automatically on Apple Silicon CoreML/MLX or NVIDIA CUDA.</p></article>
+      <article class="card"><span class="glyph" aria-hidden="true">◉</span><h3>Speakers, learned across calls</h3><p>VAD-gated Sherpa diarization skips dead air and labels every segment; voices are recognised across calls with cached embeddings. Unnamed voices become &ldquo;Speaker A&rdquo;, &ldquo;Speaker B&rdquo; until you name them.</p></article>
       <article class="card"><span class="glyph" aria-hidden="true">⌕</span><h3>Search by words — or by meaning</h3><p>Exact text search (BM25 + stemming), semantic search over local MiniLM embeddings, or hybrid — with matching terms highlighted in the transcript preview.</p></article>
       <article class="card"><span class="glyph" aria-hidden="true">▦</span><h3>Calendar &amp; Outlook, read-only</h3><p>Month, work-week, and day views with Today highlighted and custom titles on every badge, linked read-only to Outlook. OffAir never writes anything into Outlook.</p></article>
       <article class="card"><span class="glyph" aria-hidden="true">◷</span><h3>Scheduled recordings</h3><p>One-off timers on the Schedules page start recording a chosen app at a set time, while the app is running. An agent can set them from your calendar through the MCP tools.</p></article>
@@ -357,8 +357,8 @@ footer a:hover{color:var(--text)}
     <p class="lede">By default the whole pipeline runs automatically when a recording stops, with progress in the status bar. Turn it off in Settings and the manual buttons do the same steps on demand.</p>
     <div class="steps">
       <div class="step"><h3>Record</h3><p>Pick the app, press Record, join your call, press Stop. First run downloads the Whisper base model (~142&nbsp;MB) and the sherpa models (~33&nbsp;MB) — once.</p></div>
-      <div class="step"><h3>Transcribe</h3><p>faster-whisper on CPU writes timestamped transcript.json / .txt / .srt. Live chunks appear while you record; only the tail is transcribed on Stop.</p></div>
-      <div class="step"><h3>Diarize &amp; learn</h3><p>Sherpa labels every segment with a speaker; voices are matched against your local speaker database and enrolled conservatively, from clean audio only.</p></div>
+      <div class="step"><h3>Transcribe</h3><p>Whisper (<code>tiny</code>–<code>large-v3-turbo</code>) or NVIDIA Parakeet TDT 0.6B v2/v3 writes timestamped transcript.json / .txt / .srt. Live chunks appear while you record; only the tail is transcribed on Stop.</p></div>
+      <div class="step"><h3>Diarize &amp; learn</h3><p>Silero VAD skips silence before Sherpa labels every speaker; voices are matched against your local speaker database and enrolled conservatively, from clean audio only.</p></div>
       <div class="step"><h3>Search &amp; export</h3><p>Find any moment by text or meaning, open it in the Session view, export clean Markdown — or summarise with a local LLM.</p></div>
     </div>
   </section>
@@ -369,17 +369,17 @@ footer a:hover{color:var(--text)}
     <div class="install-grid">
       <div>
         <div class="code"><span class="c"># Windows 10/11 (x64) — per-user installer</span>
-OffAir-Setup-2.1.0.exe
+OffAir-Setup-2.2.0.exe
 
 <span class="c"># macOS 12+ (Apple Silicon) — drag OffAir.app to Applications</span>
-OffAir-2.1.0-macOS-arm64.dmg
+OffAir-2.2.0-macOS-arm64.dmg
 <span class="c"># Optional: system audio on macOS via BlackHole</span>
 brew install blackhole-2ch
 
 <span class="c"># Linux (x86_64) — extract and run the per-user installer</span>
-tar -xzf OffAir-2.1.0-linux-x86_64.tar.gz &amp;&amp; ./OffAir/install.sh
+tar -xzf OffAir-2.2.0-linux-x86_64.tar.gz &amp;&amp; ./OffAir/install.sh
 sudo apt install libportaudio2   <span class="c"># Fedora: dnf install portaudio</span></div>
-        <p style="margin-top:16px"><a class="btn btn-primary" href="https://github.com/jshearin01/OffAir/releases/latest">Download v2.1.0 (Win / macOS / Linux)</a></p>
+        <p style="margin-top:16px"><a class="btn btn-primary" href="https://github.com/jshearin01/OffAir/releases/latest">Download v2.2.0 (Win / macOS / Linux)</a></p>
         <p class="caption">Prefer Python? <code>pip install -r requirements.txt</code>, then <code>python main.py</code> — Windows, macOS, or Linux, Python 3.10+. Details in the repo README.</p>
       </div>
       <div class="install-notes">
@@ -388,7 +388,7 @@ sudo apt install libportaudio2   <span class="c"># Fedora: dnf install portaudio
           <li><b>Unsigned builds.</b> On Windows SmartScreen click &ldquo;More info&rdquo; → &ldquo;Run anyway&rdquo;. On macOS right-click OffAir.app → &ldquo;Open&rdquo; on first launch and grant Microphone access.</li>
           <li><b>macOS system audio.</b> Microphone &amp; Dictation work out of the box. For the other side of calls, install <code>brew install blackhole-2ch</code> and select BlackHole 2ch under Settings → Recording devices.</li>
           <li><b>Linux system audio.</b> Uses PulseAudio / PipeWire monitor sources automatically once <code>libportaudio2</code> (or <code>portaudio</code>) is installed.</li>
-          <li><b>Models download once.</b> Whisper and sherpa models download on first use, then everything works fully offline.</li>
+          <li><b>Models download once.</b> Whisper, Parakeet TDT, and sherpa models download on first use, then everything works fully offline.</li>
           <li><b>Tell the meeting.</b> OffAir does not trigger Teams&rsquo; recording banner — scheduled and auto-detected recordings included. Tell participants you are recording.</li>
         </ul>
       </div>
@@ -408,7 +408,7 @@ sudo apt install libportaudio2   <span class="c"># Fedora: dnf install portaudio
     </details>
     <details>
       <summary>Do I need a GPU?</summary>
-      <p>No. Everything is CPU-only — faster-whisper int8, ONNX models, no CUDA. A 30-minute meeting takes roughly 4 minutes to transcribe on a 4-core machine. 8–16&nbsp;GB of RAM is the target range.</p>
+      <p>No. Everything is CPU-first — faster-whisper int8 and Parakeet TDT / Sherpa ONNX run cleanly on 8–16&nbsp;GB laptops with no GPU required. When available, OffAir automatically accelerates via Apple Silicon CoreML (plus optional <code>mlx-whisper</code>), NVIDIA CUDA, or Windows DirectML with automatic CPU fallback.</p>
     </details>
     <details>
       <summary>How long is audio kept?</summary>
