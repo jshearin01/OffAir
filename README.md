@@ -272,16 +272,22 @@ progress, so there is no progress bar for it.
 
 | Model | Size | Speed on CPU | Accuracy |
 |-------|------|--------------|----------|
-| tiny  | 75 MB  | fastest | lowest — drafts and search |
-| base  | 142 MB | ~2× faster than small | good for clear speech — the default |
-| small | 466 MB | ~2.5× slower than base | same accuracy as base on clean audio — opt-in |
-| medium| 1.5 GB | ~3–4× slower than small | better, rarely worth the wait on CPU |
+| `tiny` | 75 MB | fastest | lowest — drafts and search |
+| `base` | 142 MB | ~2× faster than small | good for clear speech — the default |
+| `small` | 466 MB | ~2.5× slower than base | same accuracy as base on clean audio — opt-in |
+| `parakeet-tdt-0.6b-v2` | 460 MB | very fast (ONNX int8) | near large-v3 accuracy on English, built-in punctuation |
+| `parakeet-tdt-0.6b-v3` | 466 MB | very fast (ONNX int8) | near large-v3 accuracy across 25 European languages |
+| `distil-large-v3` | 756 MB | faster than medium | high English accuracy; great on CUDA or Apple Silicon MLX |
+| `large-v3-turbo` | 810 MB | moderate on CPU, fast on GPU/MLX | top multilingual Whisper accuracy (99 languages) |
+| `medium` | 1.5 GB | ~3–4× slower than small | better than small, rarely worth the wait on CPU |
 
 Measured on a 61-second test recording (4 vCPU Linux VM, much weaker
 than the target laptop): tiny 4.3 s (RTF 0.070), base 8.3 s (0.135),
 small 20.4 s (0.333), all at 7.5–8.0% word error rate. Extrapolated,
 a 30-minute meeting takes roughly 2 min (tiny), 4 min (base) or
-10 min (small). See [docs/CPU_TIMES.md](docs/CPU_TIMES.md).
+10 min (small). See [docs/CPU_TIMES.md](docs/CPU_TIMES.md) and
+[docs/GPU.md](docs/GPU.md) (for NVIDIA CUDA, Windows DirectML, and
+Apple Silicon CoreML / optional `mlx-whisper`).
 
 Programmatic use:
 

@@ -136,6 +136,7 @@ a = Analysis(
             "av.container",
             "onnxruntime",
             "sherpa_onnx",
+            "app.transcription.parakeet",
             "speakeronnx",
             "soundfile",
             "numpy",

@@ -33,6 +33,7 @@ import time
 import wave
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Callable
 
 from app.config import (
@@ -43,12 +44,17 @@ from app.config import (
     WHISPER_MODELS,
     load_settings,
 )
-from app.compute import whisper_device
+from app.compute import mlx_whisper_available, whisper_device
 from app.model_artifacts import (
     ArtifactVerificationError,
     verify_artifact,
 )
 from app.storage.sessions import COMBINED_FILE, MIC_FILE
+from app.transcription.parakeet import (
+    ParakeetModel,
+    is_parakeet_model,
+    parakeet_model_cached,
+)
 
 logger = logging.getLogger("offair.transcription")
 
@@ -57,6 +63,77 @@ ProgressCallback = Callable[[float, float, float | None], None]
 TRANSCRIPT_JSON = "transcript.json"
 TRANSCRIPT_TXT = "transcript.txt"
 TRANSCRIPT_SRT = "transcript.srt"
+
+# Hugging Face repo IDs used by faster-whisper for each supported size.
+_FASTER_WHISPER_HUB_REPOS: dict[str, str] = {
+    "tiny": "Systran/faster-whisper-tiny",
+    "base": "Systran/faster-whisper-base",
+    "small": "Systran/faster-whisper-small",
+    "medium": "Systran/faster-whisper-medium",
+    "distil-large-v3": "Systran/faster-distil-whisper-large-v3",
+    "large-v3-turbo": "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
+}
+
+# Optional Apple Silicon MLX Whisper repos (used only when the user
+# installs the optional ``mlx-whisper`` package on an M-series Mac).
+MLX_WHISPER_REPOS: dict[str, str] = {
+    "tiny": "mlx-community/whisper-tiny-mlx",
+    "base": "mlx-community/whisper-base-mlx",
+    "small": "mlx-community/whisper-small-mlx",
+    "medium": "mlx-community/whisper-medium-mlx",
+    "distil-large-v3": "mlx-community/distil-whisper-large-v3",
+    "large-v3-turbo": "mlx-community/whisper-large-v3-turbo",
+}
+
+
+class _MlxWhisperAdapter:
+    """Adapter exposing ``mlx_whisper.transcribe`` with the faster-whisper API."""
+
+    def __init__(self, model_size: str, *, mlx_module=None) -> None:
+        if model_size not in MLX_WHISPER_REPOS:
+            raise ValueError(f"Unsupported MLX Whisper model: {model_size!r}")
+        if mlx_module is None:
+            import mlx_whisper  # type: ignore[import-not-found]
+            mlx_module = mlx_whisper
+        if not callable(getattr(mlx_module, "transcribe", None)):
+            raise RuntimeError("mlx_whisper module has no callable transcribe()")
+        self.model_size = model_size
+        self.repo_id = MLX_WHISPER_REPOS[model_size]
+        self._mlx = mlx_module
+
+    def transcribe(
+        self,
+        audio_input,
+        *,
+        language: str = "en",
+        beam_size: int = 5,
+        initial_prompt: str | None = None,
+        **_kwargs,
+    ):
+        del beam_size  # mlx-whisper uses greedy/temperature decoding
+        audio_arg = str(audio_input) if isinstance(audio_input, Path) else audio_input
+        kwargs: dict = {
+            "path_or_hf_repo": self.repo_id,
+            "language": language,
+        }
+        if initial_prompt:
+            kwargs["initial_prompt"] = initial_prompt
+        out = self._mlx.transcribe(audio_arg, **kwargs) or {}
+        raw_segments = out.get("segments") or []
+
+        def _iter_segments():
+            for seg in raw_segments:
+                text = str(seg.get("text", "")).strip()
+                if not text:
+                    continue
+                yield SimpleNamespace(
+                    start=float(seg.get("start", 0.0)),
+                    end=float(seg.get("end", 0.0)),
+                    text=text,
+                )
+
+        info = SimpleNamespace(language=out.get("language", language))
+        return _iter_segments(), info
 
 
 @dataclass
@@ -186,6 +263,13 @@ def _hub_cache_roots(
     return roots
 
 
+def _hub_repo_cache_dirname(model_size: str) -> str:
+    repo = _FASTER_WHISPER_HUB_REPOS.get(
+        model_size, f"Systran/faster-whisper-{model_size}"
+    )
+    return "models--" + repo.replace("/", "--")
+
+
 def _cached_model_bin_paths(
         model_size: str,
         download_root: str | Path | None = None) -> list[Path]:
@@ -196,7 +280,7 @@ def _cached_model_bin_paths(
     :func:`whisper_model_cached` / :func:`verify_cached_whisper_model`
     instead, which fail open.
     """
-    name = f"models--Systran--faster-whisper-{model_size}"
+    name = _hub_repo_cache_dirname(model_size)
     found: list[Path] = []
     seen: set[Path] = set()
     for root in _hub_cache_roots(download_root):
@@ -256,22 +340,18 @@ def verify_cached_whisper_model(
     except OSError as exc:
         logger.warning("Could not read cached Whisper model %s (%s); "
                        "skipping verification.", model_bin, exc)
+
+
 def whisper_model_cached(model_size: str,
                          download_root: str | Path | None = None) -> bool:
-    """True when a faster-whisper model is already downloaded.
+    """True when the transcription model ``model_size`` is already downloaded.
 
-    faster-whisper (via the Hugging Face hub) caches a model under
-    ``<cache>/models--Systran--faster-whisper-<size>/snapshots/<rev>/``,
-    and the model file itself is ``model.bin`` in that snapshot —
-    a snapshot dir with no ``model.bin`` (empty, or holding only
-    metadata) is not a downloaded model. ``download_root`` (when
-    given) is the cache faster-whisper will use, so it is the only
-    root checked; otherwise the hub cache is resolved the way the
-    hub library does (see :func:`_hub_cache_roots`). Any error
-    means "not cached" — the caller then shows the download
-    status and the model construction downloads it, exactly as
-    before. Never raises, never touches the network.
+    Checks the local sherpa-onnx ASR folder for Parakeet TDT models, or
+    the Hugging Face hub snapshot cache for faster-whisper models.
+    Never raises, never touches the network.
     """
+    if is_parakeet_model(model_size):
+        return parakeet_model_cached(model_size, download_root)
     try:
         return bool(_cached_model_bin_paths(model_size, download_root))
     except Exception:  # noqa: BLE001 — a cache check never fails a run
@@ -279,9 +359,15 @@ def whisper_model_cached(model_size: str,
 
 
 class TranscriptionEngine:
-    """faster-whisper transcription (CPU/int8, CUDA when available).
+    """Multi-backend local transcription (faster-whisper, Parakeet TDT, MLX).
 
-    ``model`` is an injectable faster-whisper ``WhisperModel`` (or a fake
+    CPU-first by default: ``faster-whisper`` runs CPU/int8 (CUDA when
+    available and ``use_gpu`` is on, or optional Apple Silicon MLX when
+    ``mlx-whisper`` is installed); ``parakeet-tdt-0.6b-v2`` and
+    ``parakeet-tdt-0.6b-v3`` run int8 ONNX via ``sherpa-onnx`` (CoreML on
+    macOS, DirectML on Windows, CUDA on Linux, CPU fallback everywhere).
+
+    ``model`` is an injectable ``WhisperModel`` (or a fake
     with the same ``transcribe()`` interface) — tests pass a fake so no
     model download or hardware is needed.
 
@@ -308,10 +394,10 @@ class TranscriptionEngine:
             raise ValueError(
                 f"unknown Whisper model {model_size!r}; supported: "
                 f"{sorted(WHISPER_MODELS)}")
-        if device not in (None, "cpu", "cuda"):
+        if device not in (None, "cpu", "cuda", "coreml", "mlx"):
             raise ValueError(
-                f"device must be 'cpu', 'cuda' or None (auto), "
-                f"got {device!r}")
+                f"device must be 'cpu', 'cuda', 'coreml', 'mlx' or None "
+                f"(auto), got {device!r}")
         self.model_size = model_size
         # ``device``/``compute_type`` report what actually loaded;
         # until then they hold the CPU defaults (also what an
@@ -335,9 +421,7 @@ class TranscriptionEngine:
         self._vad_detector = vad_detector
 
     # ------------------------------------------------------------ model ---
-    def _load_model(self):
-        if self._model is not None:
-            return self._model
+    def _load_faster_whisper(self):
         try:
             from faster_whisper import WhisperModel
         except ImportError as exc:
@@ -345,7 +429,7 @@ class TranscriptionEngine:
                 "faster-whisper is not installed — install it with "
                 "`pip install -r requirements.txt`."
             ) from exc
-        if self._pinned_device is not None:
+        if self._pinned_device in ("cpu", "cuda"):
             device = self._pinned_device
             compute_type = self._pinned_compute_type or (
                 "int8_float16" if device == "cuda"
@@ -384,7 +468,57 @@ class TranscriptionEngine:
         # Construction downloads a missing model; verify the
         # cached copy before anything is transcribed with it.
         verify_cached_whisper_model(self.model_size, self.download_root)
-        self._model = model
+        return model
+
+    def _load_model(self):
+        if self._model is not None:
+            return self._model
+
+        # 1. Parakeet TDT (sherpa-onnx, int8 ONNX, no extra dependencies).
+        if is_parakeet_model(self.model_size):
+            parakeet_gpu = self.use_gpu and self._pinned_device != "cpu"
+            model = ParakeetModel(
+                self.model_size,
+                use_gpu=parakeet_gpu,
+                download_root=self.download_root,
+            )
+            model._load_recognizer()
+            self.device = model.provider
+            self.compute_type = model.compute_type
+            logger.info("Parakeet model %r running on %s (%s)",
+                        self.model_size, self.device, self.compute_type)
+            self._model = model
+            return self._model
+
+        # 2. Optional Apple Silicon MLX fast path for Whisper models.
+        want_mlx = (
+            self.model_size in MLX_WHISPER_REPOS
+            and (
+                self._pinned_device == "mlx"
+                or (self._pinned_device is None
+                    and self.use_gpu
+                    and mlx_whisper_available())
+            )
+        )
+        if want_mlx:
+            try:
+                model = _MlxWhisperAdapter(self.model_size)
+                self.device = "mlx"
+                self.compute_type = "float16"
+                logger.info(
+                    "Whisper model %r running on Apple Silicon MLX (%s)",
+                    self.model_size, model.repo_id)
+                self._model = model
+                return self._model
+            except Exception as exc:  # noqa: BLE001
+                if self._pinned_device == "mlx":
+                    raise
+                logger.warning(
+                    "Apple Silicon MLX Whisper failed to initialise (%s) — "
+                    "falling back to faster-whisper", exc)
+
+        # 3. Standard faster-whisper (CPU int8 or NVIDIA CUDA int8_float16).
+        self._model = self._load_faster_whisper()
         return self._model
 
     def unload(self) -> None:
@@ -483,8 +617,22 @@ class TranscriptionEngine:
             # faster-whisper returns (generator-of-segments, info);
             # iterating the generator does the work, so progress
             # is reported per segment.
-            raw_segments, _info = model.transcribe(
-                audio_input, **transcribe_kwargs)
+            try:
+                raw_segments, _info = model.transcribe(
+                    audio_input, **transcribe_kwargs)
+            except Exception as exc:
+                if (isinstance(model, _MlxWhisperAdapter)
+                        and self._pinned_device != "mlx"):
+                    logger.warning(
+                        "Apple Silicon MLX Whisper failed during "
+                        "transcription (%s) — falling back to faster-whisper",
+                        exc)
+                    model = self._load_faster_whisper()
+                    self._model = model
+                    raw_segments, _info = model.transcribe(
+                        audio_input, **transcribe_kwargs)
+                else:
+                    raise
             for raw in raw_segments:
                 if is_cancelled is not None and is_cancelled():
                     cancelled = True

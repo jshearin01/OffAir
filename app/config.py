@@ -81,6 +81,7 @@ WHISPER_MODELS: dict[str, dict] = {
         "speed": "fastest (~4x faster than small)",
         "accuracy": "lowest — usable for drafts / search, expect word errors",
         "expected_30min_seconds": 130,  # extrapolated from measured RTF 0.070
+        "backend": "faster-whisper",
         "note": "Safest on low-RAM machines; default fallback if base OOMs.",
     },
     "base": {
@@ -88,6 +89,7 @@ WHISPER_MODELS: dict[str, dict] = {
         "speed": "fast (~2x faster than small)",
         "accuracy": "good for clear speech; noticeably better than tiny",
         "expected_30min_seconds": 240,  # extrapolated from measured RTF 0.135
+        "backend": "faster-whisper",
         "note": "Default since Nov 19 2026 — same accuracy as small on "
                 "clean audio (both 7.5% WER on the 61.3 s fixture) at "
                 "2.5x less time.",
@@ -97,14 +99,52 @@ WHISPER_MODELS: dict[str, dict] = {
         "speed": "moderate — former default, now opt-in",
         "accuracy": "same as base on clean audio (both 7.5% WER), 2.5x slower",
         "expected_30min_seconds": 600,  # extrapolated from measured RTF 0.333
+        "backend": "faster-whisper",
         "note": "Former PRD default; opt-in since Nov 19 2026. "
                 "Needs ~1 GB free RAM while running.",
+    },
+    "parakeet-tdt-0.6b-v2": {
+        "params": "600M", "size_mb": 460,
+        "speed": "very fast (English flagship, ONNX int8)",
+        "accuracy": "near large-v3 accuracy on English — much faster than Whisper small/medium",
+        "expected_30min_seconds": 95,
+        "backend": "sherpa-parakeet",
+        "note": "NVIDIA Parakeet TDT 0.6B v2 via sherpa-onnx (English, Apache 2.0). "
+                "Built-in punctuation and capitalization; no extra dependencies.",
+    },
+    "parakeet-tdt-0.6b-v3": {
+        "params": "600M", "size_mb": 466,
+        "speed": "very fast (multilingual 25 languages, ONNX int8)",
+        "accuracy": "near large-v3 accuracy across English and 24 European languages",
+        "expected_30min_seconds": 100,
+        "backend": "sherpa-parakeet",
+        "note": "NVIDIA Parakeet TDT 0.6B v3 via sherpa-onnx (25 languages, Apache 2.0). "
+                "Automatic language detection; no extra dependencies.",
+    },
+    "distil-large-v3": {
+        "params": "756M", "size_mb": 756,
+        "speed": "faster than medium (~2x faster than large-v3, English)",
+        "accuracy": "high — near Whisper large-v3 quality on English speech",
+        "expected_30min_seconds": 800,
+        "backend": "faster-whisper",
+        "note": "Distilled Whisper large-v3 (English). Great high-accuracy option "
+                "on fast CPUs, NVIDIA CUDA GPUs, or Apple Silicon MLX.",
+    },
+    "large-v3-turbo": {
+        "params": "809M", "size_mb": 810,
+        "speed": "moderate on CPU, very fast on CUDA / Apple Silicon MLX",
+        "accuracy": "top multilingual Whisper accuracy (99 languages)",
+        "expected_30min_seconds": 950,
+        "backend": "faster-whisper",
+        "note": "Whisper large-v3-turbo (99 languages). Best with NVIDIA CUDA or "
+                "Apple Silicon MLX, or for highest-accuracy multilingual meetings.",
     },
     "medium": {
         "params": "769M", "size_mb": 1500,
         "speed": "slow (~3-4x slower than small)",
         "accuracy": "better than small, rarely worth the wait on CPU",
         "expected_30min_seconds": 2700,  # ESTIMATE, see PHASE2.md
+        "backend": "faster-whisper",
         "note": "Not recommended as a default; opt-in only, needs 8+ GB free.",
     },
 }
@@ -140,6 +180,8 @@ DIARIZATION_PYANNOTE_MODEL: str = "pyannote/speaker-diarization-3.1"
 #   gave identical results there (see app/diarization/sherpa.py).
 SHERPA_MODEL_DIR: Path = (Path.home() / ".offair" / "models"
                           / "sherpa-diarization")
+SHERPA_ASR_MODEL_DIR: Path = (Path.home() / ".offair" / "models"
+                              / "sherpa-asr")
 SHERPA_DEFAULT_EXPECTED_SPEAKERS: int = 0
 SHERPA_DEFAULT_CLUSTERING_THRESHOLD: float = 0.5
 

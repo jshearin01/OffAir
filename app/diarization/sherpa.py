@@ -485,6 +485,101 @@ def _resample_16k(samples: np.ndarray, sample_rate: int) -> np.ndarray:
     return out
 
 
+# VAD gating constants for skipping long stretches of silence before
+# pyannote segmentation ONNX runs. Only compact when at least 15% of the
+# recording is silence; insert a tiny 0.25 s zero-filled buffer between
+# non-adjacent speech regions so adjacent speakers across a skipped gap
+# get a clean acoustic boundary.
+SHERPA_VAD_MIN_SILENCE_RATIO: float = 0.15
+SHERPA_VAD_GAP_FILL_SECONDS: float = 0.25
+SHERPA_VAD_MIN_MAPPED_TURN_SECONDS: float = 0.05
+
+
+def _compact_speech_audio(
+    audio16k: np.ndarray,
+    regions: list[tuple[float, float]],
+    *,
+    sample_rate: int = SHERPA_SAMPLE_RATE,
+    gap_seconds: float = SHERPA_VAD_GAP_FILL_SECONDS,
+) -> tuple[np.ndarray, list[tuple[float, float, float, float]]]:
+    """Concatenate speech regions with tiny silence separators.
+
+    Returns ``(compact_audio, intervals)`` where each entry in
+    ``intervals`` is ``(compact_start, compact_end, orig_start, orig_end)``
+    in seconds.
+    """
+    n_total = len(audio16k)
+    if n_total == 0 or not regions:
+        return np.zeros(0, dtype=np.float32), []
+
+    # Normalise, clamp, and merge any overlapping/adjacent regions.
+    cleaned: list[tuple[int, int]] = []
+    for start_s, end_s in sorted(regions):
+        i0 = max(0, min(n_total, int(round(start_s * sample_rate))))
+        i1 = max(0, min(n_total, int(round(end_s * sample_rate))))
+        if i1 <= i0:
+            continue
+        if cleaned and i0 <= cleaned[-1][1]:
+            cleaned[-1] = (cleaned[-1][0], max(cleaned[-1][1], i1))
+        else:
+            cleaned.append((i0, i1))
+
+    if not cleaned:
+        return np.zeros(0, dtype=np.float32), []
+
+    gap_samples = max(0, int(round(gap_seconds * sample_rate)))
+    gap_buf = np.zeros(gap_samples, dtype=np.float32) if gap_samples else None
+
+    parts: list[np.ndarray] = []
+    intervals: list[tuple[float, float, float, float]] = []
+    cursor = 0
+    for idx, (i0, i1) in enumerate(cleaned):
+        if idx > 0 and gap_buf is not None:
+            parts.append(gap_buf)
+            cursor += gap_samples
+        piece = audio16k[i0:i1]
+        parts.append(piece)
+        c_start = cursor / sample_rate
+        cursor += len(piece)
+        c_end = cursor / sample_rate
+        intervals.append((c_start, c_end, i0 / sample_rate, i1 / sample_rate))
+
+    return np.concatenate(parts).astype(np.float32, copy=False), intervals
+
+
+def _remap_turns_from_compact(
+    raw_turns: list[tuple[float, float, int]],
+    intervals: list[tuple[float, float, float, float]],
+    *,
+    min_turn_seconds: float = SHERPA_VAD_MIN_MAPPED_TURN_SECONDS,
+) -> list[tuple[float, float, int]]:
+    """Map diarization turns from compacted timeline back to original audio.
+
+    Any turn spanning a trimmed silence boundary (or spilling into a
+    separator gap) is cleanly clipped and split onto the exact original
+    speech intervals.
+    """
+    mapped: list[tuple[float, float, int]] = []
+    for t_start, t_end, cluster in raw_turns:
+        if t_end <= t_start:
+            continue
+        for c_start, c_end, orig_start, orig_end in intervals:
+            if c_end <= t_start:
+                continue
+            if c_start >= t_end:
+                break
+            ov_start = max(t_start, c_start)
+            ov_end = min(t_end, c_end)
+            if ov_end - ov_start < min_turn_seconds:
+                continue
+            m_start = orig_start + (ov_start - c_start)
+            m_end = min(orig_end, orig_start + (ov_end - c_start))
+            if m_end - m_start >= min_turn_seconds:
+                mapped.append((m_start, m_end, cluster))
+    mapped.sort()
+    return mapped
+
+
 def _renumber_speakers(turns: list[tuple[float, float, int]]
                        ) -> list[tuple[float, float, str]]:
     """Map raw cluster ids to contiguous ``SPEAKER_00`` labels.
@@ -534,16 +629,18 @@ class SherpaDiarizationResult:
 
 
 class SherpaDiarizer:
-    """sherpa-onnx offline speaker diarization (CPU-first).
+    """sherpa-onnx offline speaker diarization (CPU-first, VAD-gated).
 
     ``diarizer`` is injectable (tests pass a fake with the same
     ``process(samples)`` interface returning objects with
     ``.start`` / ``.end`` / ``.speaker``) so the class is testable
     without sherpa-onnx or the models. With a real pipeline,
-    :meth:`diarize` runs it on CPU and returns generic
-    ``SPEAKER_00``/``SPEAKER_01``… labels — no names are ever
-    inferred; renaming is the Speaker Name Panel's job
-    (``app.diarization.names``).
+    :meth:`diarize` optionally gates out long silence stretches via
+    Silero VAD (``vad_enabled``), runs diarization on speech-only
+    compacted audio, remaps turns back onto the original timeline,
+    and returns generic ``SPEAKER_00``/``SPEAKER_01``… labels — no
+    names are ever inferred; renaming is the Speaker Name Panel's
+    job (``app.diarization.names``).
     """
 
     def __init__(self, model_dir: str | Path | None = None, *,
@@ -552,7 +649,9 @@ class SherpaDiarizer:
                  = SHERPA_DEFAULT_CLUSTERING_THRESHOLD,
                  num_threads: int = SHERPA_NUM_THREADS,
                  use_gpu: bool = True,
-                 diarizer=None) -> None:
+                 diarizer=None,
+                 vad_enabled: bool | None = None,
+                 vad_detector=None) -> None:
         self.model_dir = (Path(model_dir) if model_dir is not None
                           else SHERPA_DEFAULT_MODEL_DIR)
         (self.expected_speakers,
@@ -561,6 +660,17 @@ class SherpaDiarizer:
         self.num_threads = num_threads
         self.use_gpu = bool(use_gpu)
         self._diarizer = diarizer  # injected (tests) or None -> lazy-load
+        if vad_enabled is None:
+            if diarizer is not None:
+                vad_enabled = False
+            else:
+                try:
+                    from app.config import VAD_DEFAULT_ENABLED, load_settings
+                    vad_enabled = bool(load_settings().vad_enabled)
+                except Exception:  # noqa: BLE001 — settings never break init
+                    vad_enabled = True
+        self.vad_enabled = bool(vad_enabled)
+        self._vad_detector = vad_detector
 
     def _build_config(self, sherpa_onnx, seg_model: Path, emb_model: Path,
                       provider: str):
@@ -614,16 +724,32 @@ class SherpaDiarizer:
             self._diarizer = sherpa_onnx.OfflineSpeakerDiarization(cpu_config)
         return self._diarizer
 
+    def _detect_vad_regions(
+        self, audio_path: Path, audio16k: np.ndarray
+    ) -> list[tuple[float, float]] | None:
+        if not self.vad_enabled:
+            return None
+        try:
+            if self._vad_detector is not None:
+                return self._vad_detector(audio_path, audio16k)
+            from app.transcription import vad
+            return vad.speech_regions(audio_path, audio16k)
+        except Exception as exc:  # noqa: BLE001 — VAD never breaks diarization
+            logger.warning(
+                "Sherpa diarization VAD gate unavailable (%s); "
+                "diarizing the full recording.", exc)
+            return None
+
     def diarize(self, audio_path: str | Path, *,
                 progress_callback=None) -> SherpaDiarizationResult:
         """Diarize one audio file. Returns speaker turns (start/end/label).
 
         The audio is resampled to 16 kHz (the models' rate) and
-        passed to the pipeline as float32 samples. ``progress_callback``
-        (if given) is called as ``(fraction, text)`` — the pipeline
-        itself is mostly one long call, so the callback reports
-        start (0.0), running (0.5) and done (1.0); it is a progress
-        *indicator*, not a precise meter, and the UI says so.
+        passed to the pipeline as float32 samples. When Silero VAD is
+        enabled and finds >=15% silence, silence stretches are skipped
+        before segmentation and turns are mapped back onto the exact
+        original timeline. ``progress_callback`` (if given) is called
+        as ``(fraction, text)`` — start (0.0), running (0.5), done (1.0).
         """
         audio_path = Path(audio_path)
         if not audio_path.exists():
@@ -631,17 +757,56 @@ class SherpaDiarizer:
         samples, rate = load_wav_mono(audio_path)
         audio16k = _resample_16k(samples, rate)
         duration = len(audio16k) / SHERPA_SAMPLE_RATE
+        started = time.monotonic()
+
+        # Optional Silero VAD gate: skip dead air before segmentation.
+        vad_intervals: list[tuple[float, float, float, float]] | None = None
+        process_audio = audio16k
+        regions = self._detect_vad_regions(audio_path, audio16k)
+        if regions is not None:
+            if not regions:
+                wall = time.monotonic() - started
+                if progress_callback is not None:
+                    progress_callback(1.0, "Diarization complete (no speech).")
+                logger.info(
+                    "Diarized %s (sherpa, VAD): no speech detected, skipped in %.2fs",
+                    audio_path.name, wall)
+                return SherpaDiarizationResult(
+                    turns=[], speakers=[],
+                    clustering=("expected-count" if self.expected_speakers
+                                else "threshold"),
+                    clustering_threshold=self.clustering_threshold,
+                    expected_speakers=self.expected_speakers,
+                    audio_duration_seconds=round(duration, 2),
+                    wall_seconds=wall)
+            speech_sec = sum(max(0.0, e - s) for s, e in regions)
+            silence_ratio = (
+                max(0.0, 1.0 - (speech_sec / duration)) if duration > 0 else 0.0
+            )
+            if silence_ratio >= SHERPA_VAD_MIN_SILENCE_RATIO:
+                compact, intervals = _compact_speech_audio(audio16k, regions)
+                if compact.size > 0 and intervals:
+                    process_audio = compact
+                    vad_intervals = intervals
+                    logger.info(
+                        "Sherpa diarization VAD gate: skipping %.0f%% silence "
+                        "(%.1fs -> %.1fs across %d speech region(s))",
+                        silence_ratio * 100.0, duration,
+                        len(compact) / SHERPA_SAMPLE_RATE, len(intervals))
+
         if progress_callback is not None:
             progress_callback(0.0, "Loading sherpa diarization models…")
         diarizer = self._load_pipeline(progress_callback=progress_callback)
-        started = time.monotonic()
         if progress_callback is not None:
             progress_callback(0.5, "Diarizing — this takes a while…")
-        segments = diarizer.process(audio16k).sort_by_start_time()
+        segments = diarizer.process(process_audio).sort_by_start_time()
         wall = time.monotonic() - started
         raw_turns = [(float(s.start), float(s.end), int(s.speaker))
                      for s in segments]
-        raw_turns.sort()
+        if vad_intervals is not None:
+            raw_turns = _remap_turns_from_compact(raw_turns, vad_intervals)
+        else:
+            raw_turns.sort()
         turns = _renumber_speakers(raw_turns)
         speakers = sorted({label for _s, _e, label in turns})
         if progress_callback is not None:

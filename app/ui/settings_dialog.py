@@ -40,6 +40,7 @@ from app.config import (
     load_settings,
     save_settings,
 )
+from app.compute import active_compute_summary
 from app.diarization import DIARIZATION_MODES
 from app.platform_info import auto_detect_status, outlook_status
 from app.storage.source import SOURCES, SOURCE_LABELS
@@ -274,19 +275,20 @@ class SettingsDialog(QDialog if QT_AVAILABLE else object):  # type: ignore[misc]
         transcription.addWidget(self.model_hint)
 
         self.use_gpu_check = QCheckBox(
-            "Use graphics card when available")
+            "Use graphics card / hardware accelerator when available")
         self.use_gpu_check.setChecked(cfg.use_gpu)
         self.use_gpu_check.setToolTip(
-            "Speeds up transcription and speaker labelling when a "
-            "graphics-card package is installed (see the GPU "
-            "guide). With the standard install everything runs on "
-            "the processor, exactly as before.")
+            "Speeds up transcription and speaker labelling via Apple "
+            "Silicon CoreML/MLX, NVIDIA CUDA, or Windows DirectML "
+            "when available (see docs/GPU.md). Falls back to CPU "
+            "automatically.")
         transcription.addWidget(self.use_gpu_check)
-        transcription.addWidget(_hint(
-            "On by default. It only takes effect when an optional "
-            "graphics-card package is installed; otherwise OffAir "
-            "uses the processor and says so in the log. Turn it "
-            "off to always use the processor."))
+        self.compute_status_label = _hint(
+            f"Active accelerator: {active_compute_summary(cfg.use_gpu)}")
+        self.use_gpu_check.toggled.connect(
+            lambda checked: self.compute_status_label.setText(
+                f"Active accelerator: {active_compute_summary(checked)}"))
+        transcription.addWidget(self.compute_status_label)
         self.nearlive_check = QCheckBox(
             "Near-live chunked transcription enabled")
         self.nearlive_check.setChecked(cfg.near_live_enabled)
@@ -369,7 +371,7 @@ class SettingsDialog(QDialog if QT_AVAILABLE else object):  # type: ignore[misc]
             "ONNX ECAPA (no torch — the verified default here)",
             "onnx-ecapa")
         self.embedding_combo.addItem(
-            "Sherpa ERes2Net (needs sherpa-onnx + its models)",
+            "Sherpa ERes2Net — highest separation, reuses diarization model",
             "sherpa-eres2net")
         self.embedding_combo.addItem(
             "Pyannote (opt-in, needs HF token)", "pyannote")

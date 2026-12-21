@@ -30,11 +30,12 @@ import threading
 
 logger = logging.getLogger("offair.compute")
 
-# ONNX Runtime GPU providers, most preferred first. DirectML is
-# first because the target machine is a standard Windows work
-# laptop (Intel/AMD integrated graphics, no CUDA); CUDA next for
-# NVIDIA machines; WebGPU last (plugin EP, e.g. Linux/Vulkan).
+# ONNX Runtime GPU providers, most preferred first. CoreML accelerates
+# ONNX models on Apple Silicon (Neural Engine / Metal) with zero extra
+# packages; DirectML handles Windows Intel/AMD/NVIDIA GPUs; CUDA handles
+# NVIDIA GPUs; WebGPU is last (plugin EP, e.g. Linux/Vulkan).
 GPU_ONNX_PROVIDERS: tuple[str, ...] = (
+    "CoreMLExecutionProvider",
     "DmlExecutionProvider",
     "CUDAExecutionProvider",
     "WebGpuExecutionProvider",
@@ -48,6 +49,7 @@ CPU_ONNX_PROVIDER: str = "CPUExecutionProvider"
 # which provider actually engaged, so callers log the request and
 # that caveat instead of claiming the GPU ran.
 SHERPA_GPU_PROVIDER_WINDOWS: str = "directml"
+SHERPA_GPU_PROVIDER_MACOS: str = "coreml"
 SHERPA_GPU_PROVIDER_OTHER: str = "cuda"
 
 
@@ -173,15 +175,17 @@ def sherpa_provider(use_gpu: bool = True,
     """Provider string for sherpa-onnx configs.
 
     "cpu" when the setting is off. Otherwise "directml" on
-    Windows, "cuda" elsewhere. Note the standard sherpa-onnx
-    wheel is CPU-only and silently falls back (its own stderr log
-    says so); a sherpa GPU build is needed for this to engage —
-    see docs/GPU.md.
+    Windows, "coreml" on macOS (Apple Silicon / Neural Engine), and
+    "cuda" elsewhere. Note that a CPU-only sherpa-onnx build silently
+    falls back to CPU (its own stderr log says so) — see docs/GPU.md.
     """
     if not use_gpu:
         return "cpu"
-    if (platform or sys.platform) == "win32":
+    plat = platform or sys.platform
+    if plat == "win32":
         return SHERPA_GPU_PROVIDER_WINDOWS
+    if plat == "darwin":
+        return SHERPA_GPU_PROVIDER_MACOS
     return SHERPA_GPU_PROVIDER_OTHER
 
 
@@ -191,7 +195,7 @@ def log_sherpa_provider(label: str, provider: str) -> None:
         logger.info("%s: running on CPU", label)
     else:
         logger.info(
-            "%s: graphics card requested via sherpa provider %r "
+            "%s: hardware acceleration requested via sherpa provider %r "
             "(a CPU-only sherpa-onnx build falls back to CPU and "
             "says so in its own log; OffAir cannot confirm which "
             "provider engaged)", label, provider)
@@ -204,6 +208,26 @@ def cuda_device_count() -> int:
         return int(ctranslate2.get_cuda_device_count())
     except Exception:  # noqa: BLE001 — absence means CPU-only
         return 0
+
+
+def is_apple_silicon() -> bool:
+    """True on macOS arm64 (Apple Silicon M-series)."""
+    import platform as _platform
+
+    return sys.platform == "darwin" and _platform.machine().lower() in (
+        "arm64", "aarch64"
+    )
+
+
+def mlx_whisper_available() -> bool:
+    """True on Apple Silicon when the optional ``mlx-whisper`` package is installed."""
+    if not is_apple_silicon():
+        return False
+    try:
+        import mlx_whisper  # noqa: F401  # type: ignore[import-not-found]
+        return True
+    except Exception:  # noqa: BLE001 — optional acceleration package
+        return False
 
 
 def whisper_device(use_gpu: bool = True,
@@ -222,3 +246,26 @@ def whisper_device(use_gpu: bool = True,
     if cuda_count > 0:
         return "cuda", "int8_float16"
     return "cpu", "int8"
+
+
+def active_compute_summary(use_gpu: bool = True) -> str:
+    """Human-readable one-line summary of the active compute accelerator."""
+    if not use_gpu:
+        return "CPU (hardware acceleration disabled)"
+    parts: list[str] = []
+    if mlx_whisper_available():
+        parts.append("Apple Silicon MLX")
+    if cuda_device_count() > 0:
+        parts.append("NVIDIA CUDA")
+    providers = [p for p in onnx_providers(True) if p != CPU_ONNX_PROVIDER]
+    for prov, label in (
+        ("CoreMLExecutionProvider", "Apple CoreML"),
+        ("DmlExecutionProvider", "DirectML"),
+        ("CUDAExecutionProvider", "ONNX CUDA"),
+        ("WebGpuExecutionProvider", "WebGPU"),
+    ):
+        if prov in providers and label not in parts:
+            parts.append(label)
+    if not parts:
+        return "CPU (no GPU provider installed)"
+    return " + ".join(parts) + " (CPU fallback)"

@@ -16,21 +16,24 @@ Fallback is never silent: each model logs which provider was
 requested and which one actually ran. If a GPU session fails to
 build, OffAir retries on the CPU and logs the failure reason.
 
-## What can use the graphics card
+## What can use hardware acceleration
 
-| Part | GPU path | Needs |
+| Part | Hardware path | Needs |
 |---|---|---|
-| Transcription (faster-whisper) | NVIDIA CUDA (`int8_float16`) | An NVIDIA GPU + CUDA libraries CTranslate2 can see |
-| Speaker labelling (sherpa diarization + ERes2Net embeddings) | DirectML (Windows) / CUDA | A sherpa-onnx **GPU build** — the standard PyPI wheel is CPU-only and falls back to CPU (it logs "Fallback to cpu!") |
-| Search (MiniLM), ONNX ECAPA embeddings, tinyfix | DirectML → CUDA → WebGPU, in that order | `onnxruntime-directml` (Windows), `onnxruntime-gpu` (NVIDIA), or `onnxruntime-ep-webgpu` |
+| Transcription (`faster-whisper` models: `tiny`, `base`, `small`, `medium`, `distil-large-v3`, `large-v3-turbo`) | **Apple Silicon MLX** (optional `mlx-whisper`) or **NVIDIA CUDA** (`int8_float16`) | `pip install mlx-whisper` on an M-series Mac, or an NVIDIA GPU + CUDA libraries CTranslate2 can see |
+| Transcription (`parakeet-tdt-0.6b-v2`, `parakeet-tdt-0.6b-v3` via sherpa-onnx) | **CoreML** (macOS) / **DirectML** (Windows) / **CUDA** (Linux) | Standard install already runs fast int8 ONNX on CPU; a sherpa-onnx CoreML/DirectML/CUDA build engages the accelerator |
+| Speaker labelling (sherpa diarization + ERes2Net embeddings) | **CoreML** (macOS) / **DirectML** (Windows) / **CUDA** (Linux) + Silero VAD silence skipping | Standard install skips dead air via Silero VAD and caches ERes2Net in memory; a sherpa-onnx GPU build accelerates ONNX ops |
+| Search (MiniLM), ONNX ECAPA embeddings, tinyfix | **CoreML** → **DirectML** → **CUDA** → **WebGPU**, in that order | CoreML is built into `onnxruntime` on macOS arm64; on Windows/Linux install `onnxruntime-directml`, `onnxruntime-gpu`, or `onnxruntime-ep-webgpu` |
 
 Provider selection lives in one place: `app/compute.py`.
 
-## Installing a provider package (optional)
+## Installing an optional accelerator package
 
-These replace/extend the CPU-only `onnxruntime` from
-`requirements.txt`; none of them is a hard dependency.
+These extend the default CPU-first install; none of them is a hard dependency.
 
+- **macOS (Apple Silicon M1/M2/M3/M4):**
+  - CoreML is built into `onnxruntime` automatically (zero install needed).
+  - For Metal-accelerated Whisper models (`base`, `small`, `distil-large-v3`, `large-v3-turbo`): `pip install mlx-whisper`
 - **Windows, Intel/AMD/NVIDIA graphics (the usual work laptop):**
   `pip install onnxruntime-directml`
 - **NVIDIA CUDA:** `pip install onnxruntime-gpu` (plus the CUDA /
@@ -38,9 +41,9 @@ These replace/extend the CPU-only `onnxruntime` from
   CTranslate2 when the driver libraries are present.
 - **Linux / Vulkan:** `pip install onnxruntime-ep-webgpu`
 
-For sherpa diarization, install a sherpa-onnx GPU build (DirectML
-on Windows, CUDA on Linux) from the sherpa-onnx project's package
-index instead of the CPU wheel.
+For sherpa diarization / Parakeet GPU acceleration on Windows or Linux,
+install a sherpa-onnx GPU build (DirectML on Windows, CUDA on Linux)
+from the sherpa-onnx project's package index instead of the CPU wheel.
 
 ## Measured expectations (read before bothering)
 

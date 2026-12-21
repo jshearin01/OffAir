@@ -58,6 +58,7 @@ the opt-in pyannote backend is selected.
 from __future__ import annotations
 
 import logging
+import threading
 from pathlib import Path
 
 import numpy as np
@@ -67,6 +68,15 @@ from app.compute import (log_sherpa_provider, onnx_providers,
 from app.diarization.simple import load_wav_mono
 
 logger = logging.getLogger("offair.speakers.embeddings")
+
+_SHERPA_EXTRACTOR_LOCK = threading.Lock()
+_SHERPA_EXTRACTOR_CACHE: dict[tuple[str, str, int, int], object] = {}
+
+
+def clear_sherpa_extractor_cache() -> None:
+    """Clear the cached sherpa-onnx ERes2Net extractor instances."""
+    with _SHERPA_EXTRACTOR_LOCK:
+        _SHERPA_EXTRACTOR_CACHE.clear()
 
 # Fallback extractor: at most this many seconds of audio per speaker
 # go into one embedding (windows are taken in order until the cap).
@@ -486,17 +496,40 @@ class SherpaEres2NetEmbeddingExtractor:
         else:
             from app.diarization.sherpa import ensure_sherpa_models
             _seg, model = ensure_sherpa_models()
-        logger.info("Loading sherpa ERes2Net model %s …", model)
         provider = sherpa_provider(self.use_gpu)
-        log_sherpa_provider("Sherpa ERes2Net embeddings", provider)
-        config = sherpa_onnx.SpeakerEmbeddingExtractorConfig(
-            model=str(model), num_threads=2, debug=0,
-            provider=provider)
-        if not config.validate():
-            raise RuntimeError(
-                "sherpa-onnx rejected the ERes2Net extractor config — "
-                "this is a bug, not a user error; please report it.")
-        self._extractor = sherpa_onnx.SpeakerEmbeddingExtractor(config)
+        num_threads = 2
+        cache_key = (
+            str(model), provider, num_threads,
+            id(sherpa_onnx.SpeakerEmbeddingExtractor),
+        )
+        with _SHERPA_EXTRACTOR_LOCK:
+            cached = _SHERPA_EXTRACTOR_CACHE.get(cache_key)
+            if cached is not None:
+                self._extractor = cached
+                return self._extractor
+            logger.info("Loading sherpa ERes2Net model %s …", model)
+            log_sherpa_provider("Sherpa ERes2Net embeddings", provider)
+            config = sherpa_onnx.SpeakerEmbeddingExtractorConfig(
+                model=str(model), num_threads=num_threads, debug=0,
+                provider=provider)
+            if not config.validate():
+                raise RuntimeError(
+                    "sherpa-onnx rejected the ERes2Net extractor config — "
+                    "this is a bug, not a user error; please report it.")
+            try:
+                extractor = sherpa_onnx.SpeakerEmbeddingExtractor(config)
+            except Exception as exc:
+                if provider == "cpu":
+                    raise
+                logger.warning(
+                    "Sherpa ERes2Net embeddings: provider %r failed (%s) — "
+                    "falling back to CPU", provider, exc)
+                cpu_config = sherpa_onnx.SpeakerEmbeddingExtractorConfig(
+                    model=str(model), num_threads=num_threads, debug=0,
+                    provider="cpu")
+                extractor = sherpa_onnx.SpeakerEmbeddingExtractor(cpu_config)
+            _SHERPA_EXTRACTOR_CACHE[cache_key] = extractor
+            self._extractor = extractor
         return self._extractor
 
     def extract(self, wav_path: str | Path,
