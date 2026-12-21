@@ -192,7 +192,7 @@ footer a:hover{color:var(--text)}
       <a class="btn btn-primary" href="https://github.com/jshearin01/OffAir/releases/latest">Download for Windows</a>
       <a class="btn" href="https://github.com/jshearin01/OffAir">View on GitHub</a>
     </div>
-    <p class="hero-note">Current release v1.0.8 · Windows 10/11 · ~125&nbsp;MB installer · Free and open source (MIT)</p>
+    <p class="hero-note">Current release v1.0.9 · Windows 10/11 · ~125&nbsp;MB installer · Free and open source (MIT)</p>
     <div class="hero-shot">
       <img src="assets/main-window-dark.png" alt="OffAir main window in the dark theme: the Record view with app picker, level meters, Record/Pause/Stop buttons, and a live transcript pane." width="1280" height="800">
       <p class="caption">OffAir&rsquo;s Record view. Screenshot rendered offscreen from the real app — on a machine with audio hardware the device lists show your mic and loopback devices.</p>
@@ -213,12 +213,12 @@ footer a:hover{color:var(--text)}
       <article class="card"><span class="glyph" aria-hidden="true">●</span><h3>Record one app — or everything</h3><p>Per-app capture records only the picked app&rsquo;s audio (Teams by default); system-wide loopback is the fallback. Mic and system audio land as separate tracks, plus a mix.</p></article>
       <article class="card"><span class="glyph" aria-hidden="true">≣</span><h3>Transcribe on CPU</h3><p>faster-whisper (int8) turns a 30-minute meeting into a timestamped transcript in about 4 minutes on a 4-core machine. Live transcription grows while you record.</p></article>
       <article class="card"><span class="glyph" aria-hidden="true">◉</span><h3>Speakers, learned across calls</h3><p>Diarization labels every segment; voices are recognised from call to call. Unnamed voices become &ldquo;Speaker A&rdquo;, &ldquo;Speaker B&rdquo; until you name them — then the name applies to every past session.</p></article>
-      <article class="card"><span class="glyph" aria-hidden="true">⌕</span><h3>Search by words — or by meaning</h3><p>Exact text search, semantic search over local MiniLM embeddings, or hybrid. Ask for &ldquo;money&rdquo; and find the $12,000 budget discussion even when the word never appears.</p></article>
-      <article class="card"><span class="glyph" aria-hidden="true">▦</span><h3>Calendar &amp; Outlook, read-only</h3><p>Month, work-week, and day views of your recordings, linked to the matching Outlook event. OffAir never writes anything into Outlook — the link path only reads.</p></article>
+      <article class="card"><span class="glyph" aria-hidden="true">⌕</span><h3>Search by words — or by meaning</h3><p>Exact text search (BM25 + stemming), semantic search over local MiniLM embeddings, or hybrid — with matching terms highlighted in the transcript preview.</p></article>
+      <article class="card"><span class="glyph" aria-hidden="true">▦</span><h3>Calendar &amp; Outlook, read-only</h3><p>Month, work-week, and day views with Today highlighted and custom titles on every badge, linked read-only to Outlook. OffAir never writes anything into Outlook.</p></article>
       <article class="card"><span class="glyph" aria-hidden="true">◷</span><h3>Scheduled recordings</h3><p>One-off timers on the Schedules page start recording a chosen app at a set time, while the app is running. An agent can set them from your calendar through the MCP tools.</p></article>
       <article class="card"><span class="glyph" aria-hidden="true">✎</span><h3>Clean transcripts, verbatim kept</h3><p>Fillers are removed into a derived clean copy; the verbatim transcript is never edited. A names dictionary keeps product names and jargon spelled right.</p></article>
       <article class="card"><span class="glyph" aria-hidden="true">⌘</span><h3>Agents welcome, on your terms</h3><p>A local stdio MCP server exposes the archive to Claude Code and Claude Desktop — read-only, except the four scheduling tools. Any connected client can read every transcript, so only connect clients you trust.</p></article>
-      <article class="card"><span class="glyph" aria-hidden="true">⬇</span><h3>Export &amp; summarise locally</h3><p>Export a clean Markdown transcript for an LLM, or summarise on-device with a local model via Ollama (localhost only, off by default). There is no cloud LLM path at all.</p></article>
+      <article class="card"><span class="glyph" aria-hidden="true">⬇</span><h3>Export &amp; summarise locally</h3><p>Copy any transcript in one click, export clean Markdown for an LLM, or summarise on-device with a local model via Ollama (localhost only, off by default).</p></article>
     </div>
   </section>
 
@@ -233,28 +233,29 @@ footer a:hover{color:var(--text)}
         <div class="fig-tools" role="group" aria-label="Theme for this screenshot"><button class="chip-btn" type="button" data-pair="light" aria-pressed="false">Light</button><button class="chip-btn" type="button" data-pair="dark" aria-pressed="true">Dark</button></div></figcaption>
       </figure>
       <figure>
-        <img data-light="assets/schedules-view.png" data-dark="assets/schedules-view-dark.png" src="assets/schedules-view-dark.png" alt="Schedules page: list of scheduled recordings with a form to schedule a new one.">
+        <img data-light="assets/schedules-view.png" data-dark="assets/schedules-view-dark.png" src="assets/schedules-view-dark.png" alt="Schedules page: list of scheduled recordings with Cancel and Delete controls above the creation form.">
         <figcaption><b>Schedules</b><span>One-off timers that start recording a chosen app at a set time. Create, cancel, or delete.</span>
         <div class="fig-tools" role="group" aria-label="Theme for this screenshot"><button class="chip-btn" type="button" data-pair="light" aria-pressed="false">Light</button><button class="chip-btn" type="button" data-pair="dark" aria-pressed="true">Dark</button></div></figcaption>
       </figure>
       <figure>
         <img data-light="assets/library-view.png" data-dark="assets/library-view-dark.png" src="assets/library-view-dark.png" alt="Library view: list of sessions grouped by week, with pins, names, durations, speakers, and source.">
-        <figcaption><b>Library</b><span>Every session, grouped by week. Pin, rename, filter by speaker — or delete permanently.</span>
+        <figcaption><b>Library</b><span>Every session, grouped by week. Right-click or use the footer to open, star, rename, or delete.</span>
         <div class="fig-tools" role="group" aria-label="Theme for this screenshot"><button class="chip-btn" type="button" data-pair="light" aria-pressed="false">Light</button><button class="chip-btn" type="button" data-pair="dark" aria-pressed="true">Dark</button></div></figcaption>
       </figure>
       <figure>
-        <img data-light="assets/calendar-view.png" data-dark="assets/calendar-view-dark.png" src="assets/calendar-view-dark.png" alt="Calendar view: month grid with one badge per recording showing time, app, and linked Outlook event.">
-        <figcaption><b>Calendar</b><span>Month, work-week, and day views. Click a badge to load that session.</span>
+        <img data-light="assets/calendar-view.png" data-dark="assets/calendar-view-dark.png" src="assets/calendar-view-dark.png" alt="Calendar view: month grid with Today highlighted and one badge per recording showing time, title, and source.">
+        <figcaption><b>Calendar</b><span>Month, work-week, and day views with Today highlighted and titled badges. Click a badge to open it.</span>
         <div class="fig-tools" role="group" aria-label="Theme for this screenshot"><button class="chip-btn" type="button" data-pair="light" aria-pressed="false">Light</button><button class="chip-btn" type="button" data-pair="dark" aria-pressed="true">Dark</button></div></figcaption>
       </figure>
       <figure>
-        <img data-light="assets/browser-all.png" data-dark="assets/browser-all-dark.png" src="assets/browser-all-dark.png" alt="Search window: session list with a search box and mode dropdown for text, semantic, or hybrid search.">
-        <figcaption><b>Search</b><span>The standalone Search window: text, semantic, or hybrid, filtered by source and speaker.</span>
+        <img data-light="assets/browser-all.png" data-dark="assets/browser-all-dark.png" src="assets/browser-all-dark.png" alt="Search window: session list with a search box, mode dropdown, and highlighted transcript preview.">
+        <figcaption><b>Search</b><span>Standalone Search window: text, semantic, or hybrid, filtered by source and speaker with match highlights.</span>
         <div class="fig-tools" role="group" aria-label="Theme for this screenshot"><button class="chip-btn" type="button" data-pair="light" aria-pressed="false">Light</button><button class="chip-btn" type="button" data-pair="dark" aria-pressed="true">Dark</button></div></figcaption>
       </figure>
       <figure>
-        <img src="assets/session-view.png" alt="Session view: speaker-labelled transcript with waveform, bookmarks, and speaker rename panel.">
-        <figcaption><b>Session</b><span>Waveform coloured by speaker, bookmarks, suggestions to confirm or correct, and rename.</span></figcaption>
+        <img data-light="assets/session-view.png" data-dark="assets/session-view-dark.png" src="assets/session-view-dark.png" alt="Session view: speaker-labelled transcript with Copy transcript, Stop playback, waveform, and bookmarks.">
+        <figcaption><b>Session</b><span>Streaming speaker-coloured waveform, bookmarks (add &amp; delete), Copy transcript, Stop playback, and rename.</span>
+        <div class="fig-tools" role="group" aria-label="Theme for this screenshot"><button class="chip-btn" type="button" data-pair="light" aria-pressed="false">Light</button><button class="chip-btn" type="button" data-pair="dark" aria-pressed="true">Dark</button></div></figcaption>
       </figure>
       <figure>
         <img src="assets/recording-in-progress.png" alt="Recording in progress: red status pill, running timer, live meters, and provisional live transcript chunks.">
@@ -262,11 +263,16 @@ footer a:hover{color:var(--text)}
       </figure>
       <figure>
         <img src="assets/people-view.png" alt="People view: list of learned speakers with the meetings they took part in.">
-        <figcaption><b>People</b><span>Every voice the app has learned, with their meetings, utterances, and voice sample.</span></figcaption>
+        <figcaption><b>People</b><span>Every voice the app has learned, with titled meetings, utterances, voice samples, and direct rename.</span></figcaption>
       </figure>
       <figure>
         <img data-light="assets/settings-view.png" data-dark="assets/settings-view-dark.png" src="assets/settings-view-dark.png" alt="Settings view: recording devices, Whisper model, diarization, retention, and the Dark mode checkbox.">
         <figcaption><b>Settings</b><span>Devices, models, capture mode, retention, and the Dark mode checkbox — all persisted locally.</span>
+        <div class="fig-tools" role="group" aria-label="Theme for this screenshot"><button class="chip-btn" type="button" data-pair="light" aria-pressed="false">Light</button><button class="chip-btn" type="button" data-pair="dark" aria-pressed="true">Dark</button></div></figcaption>
+      </figure>
+      <figure>
+        <img data-light="assets/help-view.png" data-dark="assets/help-view-dark.png" src="assets/help-view-dark.png" alt="Help view: in-app documentation rendered directly from the repository docs.">
+        <figcaption><b>Help</b><span>Built-in documentation rendered straight from the repo docs, legible in both light and dark themes.</span>
         <div class="fig-tools" role="group" aria-label="Theme for this screenshot"><button class="chip-btn" type="button" data-pair="light" aria-pressed="false">Light</button><button class="chip-btn" type="button" data-pair="dark" aria-pressed="true">Dark</button></div></figcaption>
       </figure>
     </div>
@@ -355,7 +361,7 @@ footer a:hover{color:var(--text)}
     <div class="install-grid">
       <div>
         <div class="code"><span class="c"># 1. Download the installer from the latest release</span>
-OffAir-Setup-1.0.8.exe   <span class="c">(~125 MB)</span>
+OffAir-Setup-1.0.9.exe   <span class="c">(~125 MB)</span>
 
 <span class="c"># 2. Run it. If you have an older version installed,</span>
 <span class="c">#    uninstall that first.</span>
