@@ -13,20 +13,20 @@
   --mono:ui-monospace,"SF Mono","Cascadia Code",Menlo,Consolas,monospace;
 }
 html[data-theme="dark"]{
-  --bg:#17171B; --bg-soft:#1E1E24; --surface:#202027; --surface2:#2A2A32;
-  --border:#2E2E38; --border-strong:#3F3F4C;
-  --text:#F4F4F5; --text2:#A1A1AA; --text3:#71717A;
-  --accent:#818CF8; --accent-solid:#6366F1; --accent-hover:#A5B4FC; --accent-soft:rgba(99,102,241,.16);
-  --hero-glow:rgba(99,102,241,.28); --shadow:0 18px 50px rgba(0,0,0,.45);
-  --code-bg:#141419; --mark-bg:#3730A3; --mark-text:#fff;
+  --bg:#0D0E12; --bg-soft:#13151C; --surface:#191B24; --surface2:#212430;
+  --border:#282C3C; --border-strong:#363B50;
+  --text:#F8FAFC; --text2:#94A3B8; --text3:#64748B;
+  --accent:#818CF8; --accent-solid:#6366F1; --accent-hover:#A5B4FC; --accent-soft:rgba(99,102,241,.18);
+  --hero-glow:rgba(99,102,241,.32); --shadow:0 20px 55px rgba(0,0,0,.55);
+  --code-bg:#13151C; --mark-bg:#3730A3; --mark-text:#fff;
 }
 html[data-theme="light"]{
-  --bg:#F7F6F3; --bg-soft:#F1EFEA; --surface:#FFFFFF; --surface2:#F1EFEA;
-  --border:#E6E2DA; --border-strong:#D5D0C6;
-  --text:#1C1917; --text2:#57534E; --text3:#A8A29E;
+  --bg:#F5F6FA; --bg-soft:#ECEEF5; --surface:#FFFFFF; --surface2:#F1F5F9;
+  --border:#E2E5F0; --border-strong:#CBD5E1;
+  --text:#0F172A; --text2:#475569; --text3:#94A3B8;
   --accent:#4F46E5; --accent-solid:#4F46E5; --accent-hover:#4338CA; --accent-soft:#EEF2FF;
-  --hero-glow:rgba(79,70,229,.18); --shadow:0 18px 50px rgba(28,25,23,.12);
-  --code-bg:#1C1917; --mark-bg:#C7D2FE; --mark-text:#1C1917;
+  --hero-glow:rgba(79,70,229,.18); --shadow:0 20px 55px rgba(15,23,42,.10);
+  --code-bg:#0F172A; --mark-bg:#C7D2FE; --mark-text:#0F172A;
 }
 *{box-sizing:border-box}
 html{scroll-behavior:smooth;scroll-padding-top:72px}
@@ -192,10 +192,10 @@ footer a:hover{color:var(--text)}
       <a class="btn btn-primary" href="https://github.com/jshearin01/OffAir/releases/latest">Download for Windows</a>
       <a class="btn" href="https://github.com/jshearin01/OffAir">View on GitHub</a>
     </div>
-    <p class="hero-note">Current release v1.0.9 · Windows 10/11 · ~125&nbsp;MB installer · Free and open source (MIT)</p>
+    <p class="hero-note">Current release v2.0.0 (Modern Studio UI) · Windows 10/11 · ~125&nbsp;MB installer · Free and open source (MIT)</p>
     <div class="hero-shot">
-      <img src="assets/main-window-dark.png" alt="OffAir main window in the dark theme: the Record view with app picker, level meters, Record/Pause/Stop buttons, and a live transcript pane." width="1280" height="800">
-      <p class="caption">OffAir&rsquo;s Record view. Screenshot rendered offscreen from the real app — on a machine with audio hardware the device lists show your mic and loopback devices.</p>
+      <img src="assets/main-window-dark.png" alt="OffAir main window in the Obsidian Studio dark theme: full-height vector sidebar rail, Capture studio card with segmented LED level meters, Record/Pause/Stop buttons, and elevated Live transcript stage." width="1280" height="800">
+      <p class="caption">OffAir 2.0&rsquo;s Obsidian Studio Record view. Screenshot rendered offscreen from the real app — on a machine with audio hardware the device lists show your mic and loopback devices.</p>
     </div>
     <div class="trust" aria-label="Key facts">
       <div><b>0</b><span>network calls for core recording, transcription, diarization &amp; speaker learning</span></div>
@@ -224,22 +224,22 @@ footer a:hover{color:var(--text)}
 
   <section class="section" id="screenshots" aria-labelledby="shots-h">
     <p class="eyebrow">Screenshots</p>
-    <h2 id="shots-h">The app, as it looks.</h2>
-    <p class="lede">Every view, in light and dark — switch a shot between themes where both renders exist. All screenshots are offscreen renders of the real app from demo sessions.</p>
+    <h2 id="shots-h">The new Studio UI, in Alabaster &amp; Obsidian.</h2>
+    <p class="lede">Every view in light and dark — switch any shot between themes where both renders exist. All screenshots are offscreen renders of the real v2.0.0 app from demo sessions.</p>
     <div class="gallery">
       <figure>
-        <img data-light="assets/main-window.png" data-dark="assets/main-window-dark.png" src="assets/main-window-dark.png" alt="Record view: app picker, live level meters, Record/Pause/Stop, Bookmark button, live transcript pane.">
-        <figcaption><b>Record</b><span>The only thing on screen while recording: app picker, meters, transport, live transcript.</span>
+        <img data-light="assets/main-window.png" data-dark="assets/main-window-dark.png" src="assets/main-window-dark.png" alt="Record view: full-height vector sidebar rail, Capture studio card with segmented LED level meters, Record/Pause/Stop, Bookmark button, and live transcript pane.">
+        <figcaption><b>Record</b><span>Capture studio card with 28-segment LED VU meters, 1-click theme switcher, transport controls, and live draft transcript.</span>
         <div class="fig-tools" role="group" aria-label="Theme for this screenshot"><button class="chip-btn" type="button" data-pair="light" aria-pressed="false">Light</button><button class="chip-btn" type="button" data-pair="dark" aria-pressed="true">Dark</button></div></figcaption>
       </figure>
       <figure>
-        <img data-light="assets/schedules-view.png" data-dark="assets/schedules-view-dark.png" src="assets/schedules-view-dark.png" alt="Schedules page: list of scheduled recordings with Cancel and Delete controls above the creation form.">
-        <figcaption><b>Schedules</b><span>One-off timers that start recording a chosen app at a set time. Create, cancel, or delete.</span>
+        <img data-light="assets/session-view.png" data-dark="assets/session-view-dark.png" src="assets/session-view-dark.png" alt="Session Studio workspace: 2-column layout with interactive speaker-colored waveform, speaker-segmented transcript cards, and scrollable right Inspector rail.">
+        <figcaption><b>Session Studio</b><span>2-column workspace: interactive speaker-colored capsule waveform with bookmark pins, speaker-segmented transcript cards, and a scrollable Inspector rail.</span>
         <div class="fig-tools" role="group" aria-label="Theme for this screenshot"><button class="chip-btn" type="button" data-pair="light" aria-pressed="false">Light</button><button class="chip-btn" type="button" data-pair="dark" aria-pressed="true">Dark</button></div></figcaption>
       </figure>
       <figure>
-        <img data-light="assets/library-view.png" data-dark="assets/library-view-dark.png" src="assets/library-view-dark.png" alt="Library view: list of sessions grouped by week, with pins, names, durations, speakers, and source.">
-        <figcaption><b>Library</b><span>Every session, grouped by week. Right-click or use the footer to open, star, rename, or delete.</span>
+        <img data-light="assets/library-view.png" data-dark="assets/library-view-dark.png" src="assets/library-view-dark.png" alt="Library view: elevated search bar, sessions grouped by week, starred pins, and color-coded source pills.">
+        <figcaption><b>Library</b><span>Elevated search/filter bar, starred recordings pinned first, uppercase week headers, and color-coded source badges (Teams, Zoom, Solo).</span>
         <div class="fig-tools" role="group" aria-label="Theme for this screenshot"><button class="chip-btn" type="button" data-pair="light" aria-pressed="false">Light</button><button class="chip-btn" type="button" data-pair="dark" aria-pressed="true">Dark</button></div></figcaption>
       </figure>
       <figure>
@@ -248,31 +248,39 @@ footer a:hover{color:var(--text)}
         <div class="fig-tools" role="group" aria-label="Theme for this screenshot"><button class="chip-btn" type="button" data-pair="light" aria-pressed="false">Light</button><button class="chip-btn" type="button" data-pair="dark" aria-pressed="true">Dark</button></div></figcaption>
       </figure>
       <figure>
+        <img data-light="assets/schedules-view.png" data-dark="assets/schedules-view-dark.png" src="assets/schedules-view-dark.png" alt="Schedules page: elevated list of scheduled recordings with color-coded status pills above the creation card.">
+        <figcaption><b>Schedules</b><span>One-off timers with color-coded status pills (Upcoming, Fired, Cancelled) above the Schedule a recording card.</span>
+        <div class="fig-tools" role="group" aria-label="Theme for this screenshot"><button class="chip-btn" type="button" data-pair="light" aria-pressed="false">Light</button><button class="chip-btn" type="button" data-pair="dark" aria-pressed="true">Dark</button></div></figcaption>
+      </figure>
+      <figure>
         <img data-light="assets/browser-all.png" data-dark="assets/browser-all-dark.png" src="assets/browser-all-dark.png" alt="Search window: session list with a search box, mode dropdown, and highlighted transcript preview.">
         <figcaption><b>Search</b><span>Standalone Search window: text, semantic, or hybrid, filtered by source and speaker with match highlights.</span>
         <div class="fig-tools" role="group" aria-label="Theme for this screenshot"><button class="chip-btn" type="button" data-pair="light" aria-pressed="false">Light</button><button class="chip-btn" type="button" data-pair="dark" aria-pressed="true">Dark</button></div></figcaption>
       </figure>
       <figure>
-        <img data-light="assets/session-view.png" data-dark="assets/session-view-dark.png" src="assets/session-view-dark.png" alt="Session view: speaker-labelled transcript with Copy transcript, Stop playback, waveform, and bookmarks.">
-        <figcaption><b>Session</b><span>Streaming speaker-coloured waveform, bookmarks (add &amp; delete), Copy transcript, Stop playback, and rename.</span>
+        <img src="assets/recording-in-progress.png" alt="Recording in progress: red Recording pill, monospace live timer, emerald/amber LED studio meters, and live draft lines.">
+        <figcaption><b>Recording in progress</b><span>Red Recording pill, monospace timer, animated emerald/amber LED studio meters, and live draft transcript lines.</span></figcaption>
+      </figure>
+      <figure>
+        <img src="assets/people-view.png" alt="People view: list of learned speakers with circular speaker-colored monogram avatars.">
+        <figcaption><b>People</b><span>Every learned voice with speaker-colored monogram avatars, voice sample playback, direct rename, and person profiles.</span></figcaption>
+      </figure>
+      <figure>
+        <img src="assets/person-page.png" alt="Person profile: speaker monogram hero card with side-by-side Meetings and Everything they said cards.">
+        <figcaption><b>Person profile</b><span>Speaker monogram hero card, every meeting they joined, and every turn they spoke — click any line to hear it.</span></figcaption>
+      </figure>
+      <figure>
+        <img src="assets/mcp-setup-view.png" alt="MCP setup view: elevated section cards for local stdio server command, Claude Code, Claude Desktop, and Codex configs.">
+        <figcaption><b>MCP setup</b><span>Elevated cards with your exact local command, one-click config copy for Claude Code, Claude Desktop, and Codex, plus live status check.</span></figcaption>
+      </figure>
+      <figure>
+        <img data-light="assets/settings-view.png" data-dark="assets/settings-view-dark.png" src="assets/settings-view-dark.png" alt="Settings view: elevated section cards, pill toggle switches, and sticky bottom Save/Discard action bar.">
+        <figcaption><b>Settings</b><span>Elevated section cards with pill toggle switches (Dark mode, Pre-roll, Auto-detect) and a sticky bottom Save/Discard bar.</span>
         <div class="fig-tools" role="group" aria-label="Theme for this screenshot"><button class="chip-btn" type="button" data-pair="light" aria-pressed="false">Light</button><button class="chip-btn" type="button" data-pair="dark" aria-pressed="true">Dark</button></div></figcaption>
       </figure>
       <figure>
-        <img src="assets/recording-in-progress.png" alt="Recording in progress: red status pill, running timer, live meters, and provisional live transcript chunks.">
-        <figcaption><b>Recording</b><span>Red status pill, running timer, live meters — and provisional transcript chunks as they land.</span></figcaption>
-      </figure>
-      <figure>
-        <img src="assets/people-view.png" alt="People view: list of learned speakers with the meetings they took part in.">
-        <figcaption><b>People</b><span>Every voice the app has learned, with titled meetings, utterances, voice samples, and direct rename.</span></figcaption>
-      </figure>
-      <figure>
-        <img data-light="assets/settings-view.png" data-dark="assets/settings-view-dark.png" src="assets/settings-view-dark.png" alt="Settings view: recording devices, Whisper model, diarization, retention, and the Dark mode checkbox.">
-        <figcaption><b>Settings</b><span>Devices, models, capture mode, retention, and the Dark mode checkbox — all persisted locally.</span>
-        <div class="fig-tools" role="group" aria-label="Theme for this screenshot"><button class="chip-btn" type="button" data-pair="light" aria-pressed="false">Light</button><button class="chip-btn" type="button" data-pair="dark" aria-pressed="true">Dark</button></div></figcaption>
-      </figure>
-      <figure>
-        <img data-light="assets/help-view.png" data-dark="assets/help-view-dark.png" src="assets/help-view-dark.png" alt="Help view: in-app documentation rendered directly from the repository docs.">
-        <figcaption><b>Help</b><span>Built-in documentation rendered straight from the repo docs, legible in both light and dark themes.</span>
+        <img data-light="assets/help-view.png" data-dark="assets/help-view-dark.png" src="assets/help-view-dark.png" alt="Help view: split elevated cards rendering the repository Markdown documentation.">
+        <figcaption><b>Help</b><span>Built-in documentation rendered straight from the repo docs in split elevated cards, crisp in both light and dark themes.</span>
         <div class="fig-tools" role="group" aria-label="Theme for this screenshot"><button class="chip-btn" type="button" data-pair="light" aria-pressed="false">Light</button><button class="chip-btn" type="button" data-pair="dark" aria-pressed="true">Dark</button></div></figcaption>
       </figure>
     </div>
@@ -361,7 +369,7 @@ footer a:hover{color:var(--text)}
     <div class="install-grid">
       <div>
         <div class="code"><span class="c"># 1. Download the installer from the latest release</span>
-OffAir-Setup-1.0.9.exe   <span class="c">(~125 MB)</span>
+OffAir-Setup-2.0.0.exe   <span class="c">(~125 MB)</span>
 
 <span class="c"># 2. Run it. If you have an older version installed,</span>
 <span class="c">#    uninstall that first.</span>

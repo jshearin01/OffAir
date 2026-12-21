@@ -1,5 +1,7 @@
 # OffAir — Local Meeting Recorder, Transcriber & Speaker Learning
 
+> Website: <https://jshearin01.github.io/OffAir/>
+
 OffAir records Microsoft Teams (and other) calls on your own machine,
 transcribes them, tells speakers apart, and learns to recognise the
 people you meet with — all locally. No cloud, no GPU, no CUDA, no
@@ -10,7 +12,11 @@ account. Audio, transcripts and voice profiles never leave the machine.
 - **Records** a call to separate microphone and system-audio tracks
   (48 kHz mono), plus a mixed track and a `metadata.json` per session.
 - **Transcribes** with faster-whisper on CPU (int8), to timestamped
-  `transcript.json` / `.txt` / `.srt`.
+  `transcript.json` / `.txt` / `.srt`. Whole-file transcription is
+  gated by a small Silero VAD model so silence is not transcribed
+  (Whisper hallucinates closings on it); while that model is absent
+  it falls back to transcribing the whole file. See
+  [docs/TRANSCRIPTION.md](docs/TRANSCRIPTION.md).
 - **Diarizes** — labels each transcript segment with a speaker — in
   three modes: instant You/Remote, full multi-speaker, or sherpa
   (multi-speaker, no account or token needed).
@@ -20,44 +26,51 @@ account. Audio, transcripts and voice profiles never leave the machine.
   name them, and a name then applies to every past session.
   Confirm/Correct still works for anything the app got wrong,
   with confidence and margin shown for every suggestion.
-- **Searches recordings** by exact text, by meaning, or both.
+- **Searches recordings** by exact text, by meaning, or both — with
+  matching terms highlighted in the transcript preview.
 - **Cleans transcripts** automatically — fillers removed into a
   derived `transcript-clean.*` (the verbatim transcript is never
   edited; repeats are kept verbatim) — and can AI-polish
   with the local LLM into a clearly marked rewrite. A names
   dictionary keeps product names and jargon spelled right.
-- **Exports** a clean Markdown transcript for an LLM, or summarises
+- **Exports** a clean Markdown transcript for an LLM, copies the open
+  transcript to the clipboard with one click, or summarises
   on-device with a local LLM (Ollama on localhost, off by default).
 - **Shows a calendar of recordings.** The Calendar view shows a month
-  grid — one badge per recording (time, app, recording source, and
-  the linked Outlook event subject when there is one) — with Work
-  week (Mon–Fri) and Day views alongside it. Click a
-  badge to load that session. A speaker filter above the grid dims
-  days with no matching session instead of hiding them.
+  grid with Today highlighted — one badge per recording (time,
+  custom title or app, recording source, and the linked Outlook event
+  subject when there is one) — with Work week (Mon–Fri) and Day views
+  alongside it. Click a badge to load that session. A speaker filter
+  above the grid dims days with no matching session instead of hiding
+  them.
 - **People pages.** From the People view, open a speaker's page:
-  every meeting they took part in (with utterance counts),
-  everything they said (click to hear it), and their voice sample.
+  every meeting they took part in (with session titles and utterance
+  counts), everything they said (click to hear it), their voice
+  sample, and direct Rename.
 - **Bookmarks.** Mark a moment while recording (Bookmark button or
   Ctrl+B); the Session view lists them under the waveform —
-  click one to hear that moment. Bookmarks whose audio was deleted
-  by retention render disabled, with the reason.
+  click one to hear that moment, stop playback with **Stop playback**,
+  or remove unwanted bookmarks with **Delete bookmark**. Bookmarks
+  whose audio was deleted by retention render disabled, with the
+  reason.
 - **Dictation.** The Dictation toggle beside Record records mic-only
   notes — the spoken side only, never the other side of a
   conversation — cleaned into a readable note.
 - **Enterprise cleanup (opt-in).** Sends transcript text only to the
   Claude Code CLI on this machine and writes a third, explicitly
-  labelled "Enterprise-cleaned" variant. Audio never leaves the
-  machine; the verbatim transcript is never changed.
-- **Waveform.** The Session view shows the session's loudness,
-  coloured by speaker, with bookmark markers; click it to hear
-  that moment.
+  labelled "Cleaned up with cloud AI" variant. Audio never leaves
+  the machine; the as-spoken transcript is never changed.
+- **Waveform.** The Session view streams the session's loudness in
+  bounded chunks, coloured by speaker (with dark-mode-safe colours),
+  with bookmark markers; click it to hear that moment.
 - **Library pins, names and week groups.** Star a session to pin it first;
   the unfiltered list groups under "This week" / "Week of …"
   headers. Each row shows the session's name and date, then its
-  duration, speakers and source. Rename a session that is not tied
-  to an Outlook calendar event; Delete removes a session permanently,
-  after a confirmation. A speaker filter narrows the Library by who spoke, and
-  the footer shows free disk space and what retention would delete.
+  duration, speakers and source. Right-click or use the footer buttons
+  to Open, Star, Rename (when not tied to an Outlook event), or Delete
+  permanently after confirmation. A speaker filter narrows the Library
+  by who spoke, and the footer shows free disk space and what retention
+  would delete.
 - **Keyboard shortcuts, dark mode, tray.** Ctrl+B bookmark,
   Ctrl+P pause/resume, Ctrl+K jump to search (in-app only); the
   Dark mode checkbox in Settings switches light ↔ dark and
@@ -82,17 +95,22 @@ account. Audio, transcripts and voice profiles never leave the machine.
 
 ## Screenshots
 
-![Main window — light theme (default)](screenshots/main-window.png)
-*Main window, light theme (default) — Record view: app picker, live level meters, Record/Pause/Stop, the Bookmark button on its own row below the transport buttons, the Dictation toggle beside Record, and the live transcript beside it.*
+![Main window — Alabaster Studio light theme (default)](screenshots/main-window.png)
+*Record view — Alabaster Studio (light, default): full-height navigation rail with custom vector icons, `"100% Local · Offline"` badge, 1-click theme toggle, Capture studio card with segmented LED VU meters, and elevated Live transcript stage.*
 
-![Main window — dark theme](screenshots/main-window-dark.png)
-*Same window, dark theme.*
+![Main window — Obsidian Studio dark theme](screenshots/main-window-dark.png)
+*Same Record view — Obsidian Studio (dark theme).*
 
 ![Recording in progress](screenshots/recording-in-progress.png)
-*Mid-recording — red status pill, running timer, live meters, Pause/Stop enabled, the Bookmark button on its own row below the transport buttons, and live chunks marked "provisional".*
+*Mid-recording — red Recording pill, monospace live timer, animated emerald/amber/crimson segmented LED studio meters, Pause/Stop/Bookmark transport, and live draft lines.*
 
-More screenshots — every view (including Schedules), the Search
-window, and Settings — live in [docs/SCREENSHOTS.md](docs/SCREENSHOTS.md).
+![Session Studio workspace — dark theme](screenshots/session-view-dark.png)
+*Session Studio workspace — 2-column layout with interactive speaker-colored waveform (with live playhead & bookmark pins), speaker-segmented transcript cards, and a scrollable right Inspector rail for Bookmarks, Speakers, Export, and Re-processing.*
+
+![Library view — light theme](screenshots/library-view.png)
+*Library — elevated search/filter bar, starred recordings pinned first, uppercase week headers, and color-coded recording source badges (`Teams`, `Zoom`, `Solo (mic only)`).*
+
+More screenshots — every view (including Schedules, Calendar, People, Person Profile, Settings, Help, MCP setup, and Search in both Light & Dark themes) — live in [docs/SCREENSHOTS.md](docs/SCREENSHOTS.md).
 
 Rendered offscreen on Linux from the demo sessions, so the device
 dropdowns show "(no microphone found)" — the render machine has no
@@ -104,8 +122,8 @@ devices.
 The workflow is: record → transcribe → diarize → name/learn speakers
 → export or search. Every step runs on-device, in a background thread,
 so the UI stays responsive. By default the whole pipeline runs
-**automatically when a recording stops** — transcribe (base) →
-diarize (sherpa) → identify speakers — with progress in the status
+**automatically when a recording stops** — transcribe → label
+speakers → identify speakers — with progress in the status
 bar; turn it off in Settings ("Automatically process recordings")
 and the manual buttons do the same steps on demand. The first run
 downloads the Whisper base model (~142 MB) and the sherpa models
@@ -233,19 +251,23 @@ Live transcription (Nov 19 2026): while a recording runs, the
 transcript already grows in the Live transcript pane on the Record view in 25-second
 windows using the configured model (`base` by default — a 25 s
 chunk takes ~3.4 s, comfortably real-time), with provisional
-You/Remote labels. After every chunk the progress is saved to
+You/Remote labels. Optional pause-aware chunking (Settings,
+off by default) cuts ~6 s windows at pauses/valleys instead,
+so the live transcript trails by seconds rather than ~25 s, at
+roughly triple the CPU cost — see docs/TRANSCRIPTION.md for
+the measured fixture A/B behind the default. After every chunk the progress is saved to
 `transcript-live.json` in the session folder, so a crash loses at
 most the chunk in flight. When you stop, only the tail — the audio
 after the last completed window — is transcribed, then merged
-with the live chunks (duplicates at the 0.5 s overlaps are
+with the live chunks (duplicates at the overlaps are
 dropped) into the canonical `transcript.json` / `.txt` / `.srt`
 and `transcript-live.json` is deleted. If there is no live state
 (a crash before the first chunk, or an interrupted recording),
 Stop falls back to transcribing the whole file. Pausing the
 recording pauses live transcription too; it resumes with the
 recording. On a first run the model download is shown as
-"Downloading Whisper base (~142 MB) — first run only" with
-elapsed time — faster-whisper gives no byte-level download
+"Getting transcription ready — first run only" with elapsed
+time — faster-whisper gives no byte-level download
 progress, so there is no progress bar for it.
 
 | Model | Size | Speed on CPU | Accuracy |
@@ -270,11 +292,12 @@ result = TranscriptionEngine(model_size="base").transcribe_session(
 print(result.text)
 ```
 
-### 3. Diarize
+### 3. Label speakers
 
-By default diarization runs automatically after transcription
-when a recording stops (sherpa mode) — or pick a mode and click
-**Diarize session** to run it manually. It writes
+By default speaker labelling runs automatically after
+transcription when a recording stops (sherpa mode) — or pick a
+mode and click **Label speakers in this recording** to run it
+manually. It writes
 `diarization.json`, adds a `"speaker"` label to each segment in
 `transcript.json`, and re-exports the `.txt` / `.srt` with labels
 shown as `[00:00] Speaker: text`. Click a segment to play that part
@@ -286,7 +309,8 @@ the app says so instead of crashing).
   plus 3D-Speaker ERes2Net embeddings, with threshold-based
   clustering (no fixed speaker count; an expected-speaker hint is
   optional in Settings). Models (~33 MB) download once on first use
-  from public GitHub releases into `~/.offair/models/`, then work
+  from public GitHub releases into `~/.offair/models/`, verified
+  against pinned sizes and SHA-256 hashes before use, then work
   offline. Installed by default with `pip install -r requirements.txt`.
   On the 61-second test
   recording it got 9/9 turns right in ~20 s using ~274 MB RAM.
@@ -361,11 +385,13 @@ speaker into one cluster, so it is skipped by design.
 
 While a recording runs, the Near-live pane fills live in
 25-second windows (see §2 — live transcription uses the
-configured model, `base` by default). Click **Run near-live
-(chunked) on session** to transcribe a finished session the same
-way, with the same configured model — the Record view says which
-one ("Transcribing with Whisper base"), so the label and the
-worker can never disagree. Base keeps up with real time too
+configured model, `base` by default), or in pause-aware
+~6-second windows cut at pauses/valleys when that Settings
+option is on (off by default; measured A/B in
+docs/TRANSCRIPTION.md). Click **Re-transcribe this recording (draft)** to transcribe a
+finished session the same way — the Record view says it is a
+draft whose speaker names are not final yet, so the label and
+the worker can never disagree. Base keeps up with real time too
 (measured RTF ~0.135: a 25 s chunk takes ~3.4 s), so there is no
 need to pin near-live to tiny. Chunk boundaries can split
 segments, so a near-live transcript has more, shorter segments
@@ -380,7 +406,7 @@ same list in the main window) for a list of all sessions (newest first).
 Each row shows the session's name and date, then its duration,
 speakers and recording source ("Teams", "Browser",
 "Claude Code"…). The Session view's "Loaded session" line carries the
-full status — "Recorded · Transcribed · Diarized · Speakers identified",
+full status — "Recorded · Transcribed · Speakers labelled · Speakers identified",
 or "Recorded — not transcribed yet". Click a session to read its transcript or export it.
 
 The **Source** dropdown next to the search box filters the list to
@@ -421,14 +447,16 @@ The search box has a mode dropdown (default: **Hybrid**):
 - **Hybrid** (default) — both at once: exact substring matches
   first, then semantic matches, de-duplicated. If the MiniLM
   model is unavailable (not installed, offline), hybrid falls
-  back to text search instead of failing — the browser says the
-  semantic part is unavailable.
+  back to BM25 lexical search (stemmed, phrase-aware, with fuzzy
+  names-dictionary aliases; no download needed) instead of
+  failing — the browser says the semantic part is unavailable.
 
 Semantic search uses `sentence-transformers/all-MiniLM-L6-v2`
 (384-dim) exported to ONNX and run locally with onnxruntime on CPU
 — no torch, no transformers, no cloud, no Hugging Face token. The
 int8 model (~22 MB) downloads once on first semantic use into
-`~/.offair/models/all-MiniLM-L6-v2/`; after that it works fully
+`~/.offair/models/all-MiniLM-L6-v2/`, verified against pinned
+sizes and SHA-256 hashes before use; after that it works fully
 offline. Chunk embeddings live in `search_index.db` in the recordings
 root and are indexed incrementally. Measured: index build 0.4 s with
 the model cached, query ~2–7 ms. Single-word queries are noisier than
@@ -552,13 +580,13 @@ names-dictionary word protected from being "fixed". The model
 downloads once (~3.5 MB, hash-verified) on first use and then
 works fully offline; if the download fails, cleanup degrades to
 the rules alone and says so. Settings has a toggle and a
-balanced/careful mode choice. The Session view's transcript has an **Original / Cleaned**
-toggle and a **Re-clean transcript** button. An optional **Polish
-with local LLM** button (off by default; Settings can enable it
-for the auto-process chain) rewrites the cleaned transcript with
-the local Ollama model into `transcript-polished.md`, clearly
-marked as an AI rewrite — never a replacement for the verbatim
-transcript. A names dictionary (`~/.offair/names_dictionary.json`,
+balanced/careful mode choice. The Session view's transcript has an **Original (as spoken) /
+Cleaned up** toggle and a **Clean up transcript** button. An
+optional **Polish with on-device AI** button (off by default;
+Settings can enable it for the auto-process chain) rewrites the
+cleaned-up transcript with the local Ollama model into
+`transcript-polished.md`, clearly marked as an AI rewrite —
+never a replacement for the as-spoken transcript. A names dictionary (`~/.offair/names_dictionary.json`,
 editable in Settings; renaming a speaker adds their name
 automatically) biases Whisper at decode time via faster-whisper's
 `initial_prompt` and corrects known mishearings afterwards
@@ -633,8 +661,8 @@ searchable record of what you said and decided while working.
 **No Python?** Use the standalone installer instead — `OffAir.exe`
 runs with no Python, pip, or build tools (it exists because
 `pip install` can fail building PyAV from source when no wheel
-matches your Python). Grab `OffAir-Setup-1.0.8.exe` from the
-[v1.0.8 release](https://github.com/jshearin01/OffAir/releases/tag/v1.0.8)
+matches your Python). Grab `OffAir-Setup-2.0.0.exe` from the
+[v2.0.0 release](https://github.com/jshearin01/OffAir/releases/tag/v2.0.0)
 and run it; details in [docs/PACKAGING.md](docs/PACKAGING.md).
 The installer is unsigned, so Windows SmartScreen will ask you to
 click "More info" then "Run anyway" on first install.
@@ -705,6 +733,11 @@ Default output folder: `~/OffAir/recordings`
 ## Settings
 
 Click **Settings** to change the output folder, Whisper model,
+"Use graphics card when available" (on by default; it only takes
+effect when an optional GPU provider package is installed — with
+the standard install everything runs on the processor exactly as
+before, and the log names the provider that actually ran; see
+[docs/GPU.md](docs/GPU.md)),
 diarization mode (including sherpa's expected-speaker hint and
 clustering threshold), embedding backend, system-audio capture mode
 (Windows: Auto / Teams only / System-wide loopback), the default
@@ -827,6 +860,7 @@ app/
     source.py            # recording source enum, detection, backfill
     browser.py           # Recording Browser data + search
     semantic_search.py   # MiniLM ONNX embeddings + search_index.db
+    bm25_search.py       # BM25 lexical fallback tier (no model needed)
   calendar/
     outlook.py           # Outlook calendar linking (READ-ONLY):
                          # match a session to its calendar event via
@@ -847,7 +881,7 @@ app/
     embeddings.py        # ECAPA backends (SpeechBrain + ONNX) + pyannote + fallback
     matching.py          # cosine matching, confirm/correct learning loop
     session.py           # learn_from_session / suggest_for_session
-  nearlive/              # 25 s chunked transcription
+  nearlive/              # chunked transcription (25 s fixed / pause-aware)
     chunker.py           # ChunkedTranscriber, overlap dedup, watermark
   exports/               # LLM Markdown export + local LLM
     llm_export.py        # transcript-llm.md (no invented action items)
