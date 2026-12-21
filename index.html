@@ -185,14 +185,14 @@ footer a:hover{color:var(--text)}
 <div class="wrap" id="top">
 
   <section class="hero" aria-labelledby="hero-h">
-    <p class="eyebrow">Fully local · Windows · No cloud, no GPU</p>
+    <p class="eyebrow">Fully local · Windows, macOS &amp; Linux · No cloud, no GPU</p>
     <h1 id="hero-h">Your meetings, recorded and searchable — on your machine only.</h1>
-    <p>OffAir records Teams and other calls to separate mic and system-audio tracks, transcribes them, tells speakers apart, and learns to recognise the people you meet with. Audio, transcripts, and voice profiles never leave the machine.</p>
+    <p>OffAir records Teams, Zoom, and other calls to separate mic and system-audio tracks, transcribes them, tells speakers apart, and learns to recognise the people you meet with. Audio, transcripts, and voice profiles never leave the machine.</p>
     <div class="hero-cta">
-      <a class="btn btn-primary" href="https://github.com/jshearin01/OffAir/releases/latest">Download for Windows</a>
+      <a class="btn btn-primary" href="https://github.com/jshearin01/OffAir/releases/latest">Download OffAir 2.1</a>
       <a class="btn" href="https://github.com/jshearin01/OffAir">View on GitHub</a>
     </div>
-    <p class="hero-note">Current release v2.0.0 (Modern Studio UI) · Windows 10/11 · ~125&nbsp;MB installer · Free and open source (MIT)</p>
+    <p class="hero-note">Current release v2.1.0 · Windows 10/11 (.exe) · macOS Apple Silicon (.dmg) · Linux x86_64 (.tar.gz) · Free &amp; open source (MIT)</p>
     <div class="hero-shot">
       <img src="assets/main-window-dark.png" alt="OffAir main window in the Obsidian Studio dark theme: full-height vector sidebar rail, Capture studio card with segmented LED level meters, Record/Pause/Stop buttons, and elevated Live transcript stage." width="1280" height="800">
       <p class="caption">OffAir 2.0&rsquo;s Obsidian Studio Record view. Screenshot rendered offscreen from the real app — on a machine with audio hardware the device lists show your mic and loopback devices.</p>
@@ -365,24 +365,29 @@ footer a:hover{color:var(--text)}
 
   <section class="section" id="install" aria-labelledby="install-h">
     <p class="eyebrow">Install</p>
-    <h2 id="install-h">Download, run, record.</h2>
+    <h2 id="install-h">Download, run, record — on Windows, macOS, or Linux.</h2>
     <div class="install-grid">
       <div>
-        <div class="code"><span class="c"># 1. Download the installer from the latest release</span>
-OffAir-Setup-2.0.0.exe   <span class="c">(~125 MB)</span>
+        <div class="code"><span class="c"># Windows 10/11 (x64) — per-user installer</span>
+OffAir-Setup-2.1.0.exe
 
-<span class="c"># 2. Run it. If you have an older version installed,</span>
-<span class="c">#    uninstall that first.</span>
+<span class="c"># macOS 12+ (Apple Silicon) — drag OffAir.app to Applications</span>
+OffAir-2.1.0-macOS-arm64.dmg
+<span class="c"># Optional: system audio on macOS via BlackHole</span>
+brew install blackhole-2ch
 
-<span class="c"># 3. Open OffAir, pick your mic, press Record.</span></div>
-        <p style="margin-top:16px"><a class="btn btn-primary" href="https://github.com/jshearin01/OffAir/releases/latest">Download for Windows</a></p>
-        <p class="caption">Prefer Python? <code>pip install -r requirements.txt</code>, then <code>python main.py</code> — Windows 10/11 or Linux, Python 3.10+. Details in the repo README.</p>
+<span class="c"># Linux (x86_64) — extract and run the per-user installer</span>
+tar -xzf OffAir-2.1.0-linux-x86_64.tar.gz &amp;&amp; ./OffAir/install.sh
+sudo apt install libportaudio2   <span class="c"># Fedora: dnf install portaudio</span></div>
+        <p style="margin-top:16px"><a class="btn btn-primary" href="https://github.com/jshearin01/OffAir/releases/latest">Download v2.1.0 (Win / macOS / Linux)</a></p>
+        <p class="caption">Prefer Python? <code>pip install -r requirements.txt</code>, then <code>python main.py</code> — Windows, macOS, or Linux, Python 3.10+. Details in the repo README.</p>
       </div>
       <div class="install-notes">
         <h3>Before you install</h3>
         <ul>
-          <li><b>Uninstall the previous version first.</b> The installer does not upgrade in place.</li>
-          <li><b>Unsigned installer.</b> Windows SmartScreen will ask you to click &ldquo;More info&rdquo;, then &ldquo;Run anyway&rdquo;, on first install. No signing certificate yet.</li>
+          <li><b>Unsigned builds.</b> On Windows SmartScreen click &ldquo;More info&rdquo; → &ldquo;Run anyway&rdquo;. On macOS right-click OffAir.app → &ldquo;Open&rdquo; on first launch and grant Microphone access.</li>
+          <li><b>macOS system audio.</b> Microphone &amp; Dictation work out of the box. For the other side of calls, install <code>brew install blackhole-2ch</code> and select BlackHole 2ch under Settings → Recording devices.</li>
+          <li><b>Linux system audio.</b> Uses PulseAudio / PipeWire monitor sources automatically once <code>libportaudio2</code> (or <code>portaudio</code>) is installed.</li>
           <li><b>Models download once.</b> Whisper and sherpa models download on first use, then everything works fully offline.</li>
           <li><b>Tell the meeting.</b> OffAir does not trigger Teams&rsquo; recording banner — scheduled and auto-detected recordings included. Tell participants you are recording.</li>
         </ul>
@@ -399,7 +404,7 @@ OffAir-Setup-2.0.0.exe   <span class="c">(~125 MB)</span>
     </details>
     <details>
       <summary>Does it work with Zoom, Slack, or browser calls?</summary>
-      <p>Yes. Per-app capture records the picked app&rsquo;s audio, and system-wide loopback records everything you hear as a fallback. Google Meet runs in a browser and is detected as such. One honest caveat: the Teams desktop app itself returns silence under process loopback on Windows, so Auto records Teams meetings system-wide, with a warning recorded in the session.</p>
+      <p>Yes. On Windows, per-app capture records the picked app&rsquo;s audio (with system-wide loopback as fallback); on macOS, CoreAudio captures your mic out of the box and system audio via BlackHole/Loopback; on Linux, PipeWire/PulseAudio monitor sources capture system audio automatically.</p>
     </details>
     <details>
       <summary>Do I need a GPU?</summary>
@@ -431,7 +436,7 @@ OffAir-Setup-2.0.0.exe   <span class="c">(~125 MB)</span>
       <a href="https://github.com/jshearin01/OffAir/releases/latest">Releases</a> &nbsp;·&nbsp;
       <a href="https://github.com/jshearin01/OffAir/blob/main/SECURITY.md">Security</a> &nbsp;·&nbsp;
       <a href="https://github.com/jshearin01/OffAir/blob/main/CONTRIBUTING.md">Contributing</a><br>
-      MIT licensed. Built for Windows, CPU-only, fully local.
+      MIT licensed. Built for Windows, macOS &amp; Linux — CPU-only, fully local.
     </div>
   </div>
 </footer>
