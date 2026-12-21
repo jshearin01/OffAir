@@ -70,9 +70,11 @@ import logging
 import shutil
 import ssl
 import tarfile
+import tempfile
 import time
 import urllib.error
 import urllib.request
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -284,11 +286,15 @@ def _download(url: str, dest: Path, expected_bytes: int | None = None,
     any network failure, and on a size/hash/markup mismatch when
     the expected value is known.
     """
-    tmp = dest.with_suffix(dest.suffix + ".part")
+    tmp = dest.with_name(f".{dest.name}.{uuid.uuid4().hex}.part")
     try:
         opener = urllib.request.build_opener(
             urllib.request.HTTPSHandler(context=_ssl_context()))
-        with opener.open(url) as resp, tmp.open("wb") as out:
+        try:
+            resp_ctx = opener.open(url, timeout=120)
+        except TypeError:
+            resp_ctx = opener.open(url)
+        with resp_ctx as resp, tmp.open("wb") as out:
             total = int(resp.headers.get("Content-Length") or 0)
             done = 0
             while True:
@@ -328,10 +334,9 @@ def _extract_segmentation_model(tarball: Path, model_dir: Path) -> Path:
     scripts) are left as they were.
     """
     seg_dir = model_dir / "sherpa-onnx-pyannote-segmentation-3-0"
-    tmp_dir = model_dir / ".sherpa-onnx-pyannote-segmentation-3-0.part"
-    if tmp_dir.exists():
-        shutil.rmtree(tmp_dir, ignore_errors=True)
-    tmp_dir.mkdir(parents=True, exist_ok=True)
+    tmp_dir = Path(tempfile.mkdtemp(
+        prefix=".sherpa-onnx-pyannote-segmentation-3-0.",
+        dir=model_dir))
     try:
         try:
             with tarfile.open(tarball, "r:bz2") as tf:
@@ -450,18 +455,34 @@ def check_availability(model_dir: str | Path | None = None) -> dict:
 
 
 def _resample_16k(samples: np.ndarray, sample_rate: int) -> np.ndarray:
-    """Resample mono audio to 16 kHz (linear interpolation).
+    """Resample mono audio to 16 kHz (chunked linear interpolation).
 
     The sherpa segmentation + embedding models expect 16 kHz.
-    Same crude-but-adequate approach as the ECAPA extractors
-    (``app.speakers.embeddings._to_16k``).
+    Chunked float32 interpolation keeps memory bounded even on
+    hour-long 48 kHz recordings.
     """
+    n_in = len(samples)
+    if n_in == 0 or sample_rate <= 0:
+        return np.zeros(0, dtype=np.float32)
     if sample_rate == SHERPA_SAMPLE_RATE:
-        return samples.astype(np.float32)
-    n_out = int(len(samples) * SHERPA_SAMPLE_RATE / sample_rate)
-    idx = np.linspace(0, len(samples) - 1, n_out)
-    return np.interp(idx, np.arange(len(samples)),
-                     samples.astype(np.float64)).astype(np.float32)
+        return np.asarray(samples, dtype=np.float32)
+    n_out = int(n_in * SHERPA_SAMPLE_RATE / sample_rate)
+    if n_out <= 0:
+        return np.zeros(0, dtype=np.float32)
+    if n_out == 1:
+        return np.array([float(samples[0])], dtype=np.float32)
+    out = np.empty(n_out, dtype=np.float32)
+    scale = (n_in - 1) / (n_out - 1)
+    chunk_size = 65536
+    for start in range(0, n_out, chunk_size):
+        end = min(n_out, start + chunk_size)
+        pos = np.arange(start, end, dtype=np.float64) * scale
+        lo = np.floor(pos).astype(np.int64)
+        hi = np.minimum(lo + 1, n_in - 1)
+        frac = (pos - lo).astype(np.float32)
+        out[start:end] = (samples[lo].astype(np.float32) * (1.0 - frac)
+                          + samples[hi].astype(np.float32) * frac)
+    return out
 
 
 def _renumber_speakers(turns: list[tuple[float, float, int]]
@@ -541,26 +562,15 @@ class SherpaDiarizer:
         self.use_gpu = bool(use_gpu)
         self._diarizer = diarizer  # injected (tests) or None -> lazy-load
 
-    def _load_pipeline(self):
-        if self._diarizer is not None:
-            return self._diarizer
-        try:
-            import sherpa_onnx
-        except ImportError as exc:
-            raise SherpaNotInstalledError(sherpa_install_guide()) from exc
-        seg_model, emb_model = ensure_sherpa_models(self.model_dir)
+    def _build_config(self, sherpa_onnx, seg_model: Path, emb_model: Path,
+                      provider: str):
         if self.expected_speakers:
             clustering = sherpa_onnx.FastClusteringConfig(
                 num_clusters=self.expected_speakers)
         else:
             clustering = sherpa_onnx.FastClusteringConfig(
                 num_clusters=-1, threshold=self.clustering_threshold)
-        provider = sherpa_provider(self.use_gpu)
-        log_sherpa_provider("Sherpa diarization", provider)
-        logger.info("Building sherpa diarization pipeline "
-                    "(threshold=%.2f, expected_speakers=%d) …",
-                    self.clustering_threshold, self.expected_speakers)
-        config = sherpa_onnx.OfflineSpeakerDiarizationConfig(
+        return sherpa_onnx.OfflineSpeakerDiarizationConfig(
             segmentation=sherpa_onnx.OfflineSpeakerSegmentationModelConfig(
                 pyannote=sherpa_onnx.OfflineSpeakerSegmentationPyannoteModelConfig(
                     model=str(seg_model)),
@@ -571,11 +581,37 @@ class SherpaDiarizer:
             clustering=clustering,
             min_duration_on=SHERPA_MIN_DURATION_ON,
             min_duration_off=SHERPA_MIN_DURATION_OFF)
+
+    def _load_pipeline(self, progress_callback=None):
+        if self._diarizer is not None:
+            return self._diarizer
+        try:
+            import sherpa_onnx
+        except ImportError as exc:
+            raise SherpaNotInstalledError(sherpa_install_guide()) from exc
+        seg_model, emb_model = ensure_sherpa_models(
+            self.model_dir, progress_callback=progress_callback)
+        provider = sherpa_provider(self.use_gpu)
+        log_sherpa_provider("Sherpa diarization", provider)
+        logger.info("Building sherpa diarization pipeline "
+                    "(threshold=%.2f, expected_speakers=%d) …",
+                    self.clustering_threshold, self.expected_speakers)
+        config = self._build_config(sherpa_onnx, seg_model, emb_model, provider)
         if not config.validate():
             raise SherpaModelError(
                 "sherpa-onnx rejected the diarization config — "
                 "this is a bug, not a user error; please report it.")
-        self._diarizer = sherpa_onnx.OfflineSpeakerDiarization(config)
+        try:
+            self._diarizer = sherpa_onnx.OfflineSpeakerDiarization(config)
+        except Exception as exc:
+            if provider == "cpu":
+                raise
+            logger.warning(
+                "Sherpa diarization: provider %r failed (%s) — "
+                "falling back to CPU", provider, exc)
+            cpu_config = self._build_config(
+                sherpa_onnx, seg_model, emb_model, "cpu")
+            self._diarizer = sherpa_onnx.OfflineSpeakerDiarization(cpu_config)
         return self._diarizer
 
     def diarize(self, audio_path: str | Path, *,
@@ -595,9 +631,9 @@ class SherpaDiarizer:
         samples, rate = load_wav_mono(audio_path)
         audio16k = _resample_16k(samples, rate)
         duration = len(audio16k) / SHERPA_SAMPLE_RATE
-        diarizer = self._load_pipeline()
         if progress_callback is not None:
             progress_callback(0.0, "Loading sherpa diarization models…")
+        diarizer = self._load_pipeline(progress_callback=progress_callback)
         started = time.monotonic()
         if progress_callback is not None:
             progress_callback(0.5, "Diarizing — this takes a while…")

@@ -87,9 +87,19 @@ def test_crash_message_points_at_log_and_says_recordings_are_safe(tmp_path):
     assert "No log file path" in message2
 
 
-def test_show_crash_dialog_without_qt_raises_clear_error():
-    # PyQt6 is not installed here, so this must fail cleanly, not crash.
+def test_show_crash_dialog_without_qt_raises_clear_error(monkeypatch):
+    import app.ui.crash_dialog as crash_dialog
+    monkeypatch.setattr(crash_dialog, "QT_AVAILABLE", False)
     with pytest.raises(RuntimeError, match="PyQt6 is not installed"):
+        show_crash_dialog("ValueError: boom", None)
+
+
+def test_show_crash_dialog_without_qapplication_raises_clear_error(monkeypatch):
+    import app.ui.crash_dialog as crash_dialog
+    monkeypatch.setattr(crash_dialog, "QT_AVAILABLE", True)
+    monkeypatch.setattr(crash_dialog, "QApplication",
+                        type("_FakeApp", (), {"instance": staticmethod(lambda: None)}))
+    with pytest.raises(RuntimeError, match="QApplication"):
         show_crash_dialog("ValueError: boom", None)
 
 
@@ -149,13 +159,16 @@ def test_install_exception_hook_logs_and_restores(tmp_path):
             handler.close()
 
 
-def test_main_window_imports_without_qt_and_settings_dialog_guards():
-    from app.ui.main_window import create_main_window
+def test_main_window_imports_without_qt_and_settings_dialog_guards(monkeypatch):
+    import app.ui.browser as browser_mod
+    import app.ui.main_window as mw_mod
+    import app.ui.settings_dialog as sd_mod
+    monkeypatch.setattr(mw_mod, "QT_AVAILABLE", False)
+    monkeypatch.setattr(sd_mod, "QT_AVAILABLE", False)
+    monkeypatch.setattr(browser_mod, "QT_AVAILABLE", False)
     with pytest.raises(RuntimeError, match="PyQt6 is not installed"):
-        create_main_window(AppConfig())
-    from app.ui.settings_dialog import SettingsDialog
+        mw_mod.create_main_window(AppConfig())
     with pytest.raises(RuntimeError, match="PyQt6 is not installed"):
-        SettingsDialog(AppConfig())
-    from app.ui.browser import create_browser
+        sd_mod.SettingsDialog(AppConfig())
     with pytest.raises(RuntimeError, match="PyQt6 is not installed"):
-        create_browser(AppConfig())
+        browser_mod.create_browser(AppConfig())

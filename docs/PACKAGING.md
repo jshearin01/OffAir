@@ -35,10 +35,11 @@ Built with PyInstaller 6.x from `OffAir.spec` (repo root).
 |---|---|
 | torch / torchaudio / lightning / pyannote.audio / speechbrain / scipy | Only needed for the opt-in "Full" diarization mode and the SpeechBrain embedding backend. The default path (sherpa + ONNX ECAPA + simple mode) never imports them, and every import site is inside a `try/except ImportError` with a guided error. Excluding them saves ~1.5 GB. Picking "Full" mode or the SpeechBrain backend in the frozen app shows that guided error instead of working — same as a pip install without those packages. |
 
-Two data entries are bundled: the application icon
-(`assets/offair.ico`, see "Application icon (1.0.1)" below) and the
-`docs/` Markdown folder, rendered by the in-app Help view
-(`app/ui/help_view.py`, resolved via `app/resources.docs_dir()`).
+Three data groups are bundled: the application icon
+(`assets/offair.ico`, see "Application icon (1.0.1)" below), the SVG
+dropdown/checkbox indicators (`assets/*.svg`), and the `docs/` Markdown
+folder, rendered by the in-app Help view (`app/ui/help_view.py`,
+resolved via `app/resources.docs_dir()`).
 A frozen install without `docs/` still starts and the Help view
 shows a plain "not included in this install" message per missing
 file — but the spec ships it, so the Help view is the repo docs,
@@ -121,7 +122,7 @@ Installer (after the onedir build):
 "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" OffAir.iss
 ```
 
-Output: `installer\OffAir-Setup-1.0.8.exe`.
+Output: `installer\OffAir-Setup-1.0.9.exe`.
 
 ## Gotchas found during the first build (Nov 9 2026)
 
@@ -312,7 +313,7 @@ distribution, where a single file matters more than startup time.
 ## Installer (Inno Setup)
 
 Feasible and verified. Inno Setup 6.7.1 (free, `OffAir.iss` in the
-repo root) compiles the onedir bundle into `OffAir-Setup-1.0.8.exe`
+repo root) compiles the onedir bundle into `OffAir-Setup-1.0.9.exe`
 (~119 MB, lzma2/ultra). The 1.0.2 bundle is bigger than 1.0.1's
 (2,014 files vs 1,161) because the MCP stack (typer/rich/click)
 is now bundled. Per-user install, no admin rights needed:
@@ -337,7 +338,7 @@ PC") on first run on a fresh machine; the user clicks "More info" →
 remove that warning after the binary builds reputation. Not set up
 for the first build.
 
-## Release checklist (the routine flow, established across the 1.0.0–1.0.8 releases)
+## Release checklist (the routine flow, established across the 1.0.0–1.0.9 releases)
 
 - [ ] Build onedir from a clean checkout, run the smoke tests above
 - [x] Ship onedir via the installer (decision settled in 1.0.0 — see below)

@@ -97,19 +97,23 @@ def _rounded_turns(turns: list[tuple[float, float, str]]
 def _label_segments_from_turns(
         segments: list[Segment],
         turns: list[tuple[float, float, str]]) -> list[DiarizedSegment]:
-    """Assign each segment the turn label it overlaps most (full mode).
+    """Assign each segment the speaker with the most cumulative turn overlap.
 
     A segment with no overlapping turn gets ``"Unknown"`` — it is
     never silently given a speaker it did not overlap.
     """
     labelled: list[DiarizedSegment] = []
     for seg in segments:
-        best_label = "Unknown"
-        best_overlap = 0.0
+        overlaps: dict[str, float] = {}
         for start, end, label in turns:
             overlap = max(0.0, min(seg.end, end) - max(seg.start, start))
-            if overlap > best_overlap:
-                best_overlap = overlap
+            if overlap > 0.0:
+                overlaps[label] = overlaps.get(label, 0.0) + overlap
+        best_label = "Unknown"
+        best_overlap = 0.0
+        for label, total in overlaps.items():
+            if total > best_overlap:
+                best_overlap = total
                 best_label = label
         labelled.append(DiarizedSegment(
             start=float(seg.start), end=float(seg.end), speaker=best_label,
@@ -190,7 +194,12 @@ def _write_outputs(session_dir: Path, payload: dict,
     transcript_path.write_text(json.dumps(transcript, indent=2),
                                encoding="utf-8")
     verify_persisted_labels(session_dir, labelled)
-    names = load_speaker_names(session_dir)
+    try:
+        names = load_speaker_names(session_dir)
+    except (ValueError, OSError):
+        logger.warning("Corrupt speakers.json in %s; exporting raw labels",
+                       session_dir, exc_info=True)
+        names = {}
     segments = [Segment(s.start, s.end, s.text, speaker=s.speaker)
                 for s in labelled]
     export_txt(segments, session_dir / TRANSCRIPT_TXT,

@@ -214,6 +214,7 @@ class EnterpriseCleanupRunner:
         popen_kwargs: dict = {
             "stdin": subprocess.PIPE, "stdout": subprocess.PIPE,
             "stderr": subprocess.PIPE, "text": True,
+            "encoding": "utf-8", "errors": "replace",
         }
         if os.name == "posix":
             # Own process group, so a cancel/timeout kill takes
@@ -240,6 +241,7 @@ class EnterpriseCleanupRunner:
 
         worker = threading.Thread(target=_communicate, daemon=True)
         worker.start()
+        already_joined = False
         try:
             import time
 
@@ -249,12 +251,14 @@ class EnterpriseCleanupRunner:
                         is_cancelled is not None and is_cancelled()):
                     self.cancel()
                     worker.join(timeout=5.0)
+                    already_joined = True
                     raise EnterpriseCleanupCancelledError(
                         "Enterprise cleanup was cancelled — no "
                         "artifact was written.")
                 if time.monotonic() >= deadline_set_at:
                     self.cancel()
                     worker.join(timeout=5.0)
+                    already_joined = True
                     raise EnterpriseCleanupTimeoutError(
                         f"Enterprise cleanup timed out after "
                         f"{self.timeout:g}s — no artifact was written.")
@@ -265,7 +269,8 @@ class EnterpriseCleanupRunner:
             with self._lock:
                 if self._process is process:
                     self._process = None
-            worker.join(timeout=5.0)
+            if not already_joined and worker.is_alive():
+                worker.join(timeout=5.0)
         # Race: cancel() may have killed the process just as the
         # worker thread finished, so the poll loop never saw the
         # flag and the result looks like a plain exit-code failure

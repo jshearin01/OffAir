@@ -286,12 +286,32 @@ if QT_AVAILABLE:
             layout.addWidget(self.label)
 
         def _display_lines(self) -> str:
-            """Two lines: "time · app" over "source [— subject]"."""
+            """Two lines: "time · title/app" over "source [— subject]"."""
             app_name = (self.entry.summary.app_name
                         or self.entry.summary.source_detail
                         or "Unknown")
             source_label = SOURCE_LABELS.get(
                 self.entry.summary.source, "Other")
+            custom_title = (self.entry.summary.display_name or "").strip()
+            generic_titles = {
+                "",
+                app_name.lower(),
+                f"{app_name.lower()} recording",
+                f"{source_label.lower()} recording",
+                "recording",
+            }
+            if (self.entry.subject
+                    and custom_title.lower() == self.entry.subject.strip().lower()):
+                custom_title = ""
+            elif custom_title.lower() in generic_titles:
+                custom_title = ""
+            if custom_title:
+                first = (f"{session_time_text(self.entry.summary)} · "
+                         f"{custom_title}")
+                second = source_label
+                if self.entry.subject:
+                    second += f" — {self.entry.subject}"
+                return f"{first}\n{second}"
             first = (f"{session_time_text(self.entry.summary)} · "
                      f"{app_name}")
             # The source line is dropped when it would only repeat
@@ -620,28 +640,25 @@ if QT_AVAILABLE:
             for col in range(7):
                 self._grid.setColumnStretch(col, 0)
 
-        def _make_day_cell(self, day: date) -> QFrame:
-            """One day cell: day number + that day's badges.
-
-            No fixed minimum height: the row's height is the
-            tallest cell's contents (day label + badges). A fixed
-            minimum would override the layout's own minimum and
-            squeeze badges on busy days — the grid row would stay
-            at the minimum while the badges need more. Row stretch
-            (set by the caller) evens the rows out when there is
-            slack, and the scroll area takes over when there is not.
-            """
+        def _make_day_cell(self, day: date, *,
+                           show_day_number: bool = True) -> QFrame:
+            """One day cell: optional day number + that day's badges."""
             cell = QFrame()
             cell.setObjectName("card")
+            is_today = (day == date.today())
+            if is_today:
+                cell.setProperty("today", True)
             cell_layout = QVBoxLayout(cell)
             cell_layout.setContentsMargins(6, 4, 6, 4)
             cell_layout.setSpacing(2)
-            day_label = QLabel(str(day.day))
-            day_label.setObjectName("fieldLabel")
-            day_label.setAlignment(
-                Qt.AlignmentFlag.AlignRight
-                | Qt.AlignmentFlag.AlignTop)
-            cell_layout.addWidget(day_label)
+            if show_day_number:
+                day_text = f"{day.day} · Today" if is_today else str(day.day)
+                day_label = QLabel(day_text)
+                day_label.setObjectName("fieldLabel")
+                day_label.setAlignment(
+                    Qt.AlignmentFlag.AlignRight
+                    | Qt.AlignmentFlag.AlignTop)
+                cell_layout.addWidget(day_label)
             for entry in self._entries.get(day, []):
                 badge = _BadgeButton(entry, cell)
                 badge.clicked.connect(self.session_requested)
@@ -721,14 +738,18 @@ if QT_AVAILABLE:
                     f"No recordings in the week of {first:%d %b %Y}.")
             self._clear_grid()
             for col, day in enumerate(days):
-                header = QLabel(day.strftime("%a %d"))
+                header_text = day.strftime("%a %d")
+                if day == date.today():
+                    header_text += " · Today"
+                header = QLabel(header_text)
                 header.setObjectName("fieldLabel")
                 header.setAlignment(Qt.AlignmentFlag.AlignCenter)
                 self._grid.addWidget(header, 0, col)
                 self._grid.setColumnStretch(col, 1)
             self._grid.setRowStretch(1, 1)
             for col, day in enumerate(days):
-                self._grid.addWidget(self._make_day_cell(day), 1, col)
+                self._grid.addWidget(
+                    self._make_day_cell(day, show_day_number=False), 1, col)
 
         def _rebuild_day(self) -> None:
             """Day: one column for the anchor date, badges in time
@@ -741,13 +762,17 @@ if QT_AVAILABLE:
                 self.empty_label.setText(
                     f"No recordings on {day:%A %d %B %Y}.")
             self._clear_grid()
-            header = QLabel(day.strftime("%A %d %B"))
+            header_text = day.strftime("%A %d %B")
+            if day == date.today():
+                header_text += " · Today"
+            header = QLabel(header_text)
             header.setObjectName("fieldLabel")
             header.setAlignment(Qt.AlignmentFlag.AlignCenter)
             self._grid.addWidget(header, 0, 0)
             self._grid.setColumnStretch(0, 1)
             self._grid.setRowStretch(1, 1)
-            self._grid.addWidget(self._make_day_cell(day), 1, 0)
+            self._grid.addWidget(
+                self._make_day_cell(day, show_day_number=False), 1, 0)
 
     __all__ = [
         "CalendarEntry",

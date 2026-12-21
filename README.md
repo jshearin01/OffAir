@@ -26,27 +26,33 @@ account. Audio, transcripts and voice profiles never leave the machine.
   name them, and a name then applies to every past session.
   Confirm/Correct still works for anything the app got wrong,
   with confidence and margin shown for every suggestion.
-- **Searches recordings** by exact text, by meaning, or both.
+- **Searches recordings** by exact text, by meaning, or both — with
+  matching terms highlighted in the transcript preview.
 - **Cleans transcripts** automatically — fillers removed into a
   derived `transcript-clean.*` (the verbatim transcript is never
   edited; repeats are kept verbatim) — and can AI-polish
   with the local LLM into a clearly marked rewrite. A names
   dictionary keeps product names and jargon spelled right.
-- **Exports** a clean Markdown transcript for an LLM, or summarises
+- **Exports** a clean Markdown transcript for an LLM, copies the open
+  transcript to the clipboard with one click, or summarises
   on-device with a local LLM (Ollama on localhost, off by default).
 - **Shows a calendar of recordings.** The Calendar view shows a month
-  grid — one badge per recording (time, app, recording source, and
-  the linked Outlook event subject when there is one) — with Work
-  week (Mon–Fri) and Day views alongside it. Click a
-  badge to load that session. A speaker filter above the grid dims
-  days with no matching session instead of hiding them.
+  grid with Today highlighted — one badge per recording (time,
+  custom title or app, recording source, and the linked Outlook event
+  subject when there is one) — with Work week (Mon–Fri) and Day views
+  alongside it. Click a badge to load that session. A speaker filter
+  above the grid dims days with no matching session instead of hiding
+  them.
 - **People pages.** From the People view, open a speaker's page:
-  every meeting they took part in (with utterance counts),
-  everything they said (click to hear it), and their voice sample.
+  every meeting they took part in (with session titles and utterance
+  counts), everything they said (click to hear it), their voice
+  sample, and direct Rename.
 - **Bookmarks.** Mark a moment while recording (Bookmark button or
   Ctrl+B); the Session view lists them under the waveform —
-  click one to hear that moment. Bookmarks whose audio was deleted
-  by retention render disabled, with the reason.
+  click one to hear that moment, stop playback with **Stop playback**,
+  or remove unwanted bookmarks with **Delete bookmark**. Bookmarks
+  whose audio was deleted by retention render disabled, with the
+  reason.
 - **Dictation.** The Dictation toggle beside Record records mic-only
   notes — the spoken side only, never the other side of a
   conversation — cleaned into a readable note.
@@ -54,16 +60,17 @@ account. Audio, transcripts and voice profiles never leave the machine.
   Claude Code CLI on this machine and writes a third, explicitly
   labelled "Cleaned up with cloud AI" variant. Audio never leaves
   the machine; the as-spoken transcript is never changed.
-- **Waveform.** The Session view shows the session's loudness,
-  coloured by speaker, with bookmark markers; click it to hear
-  that moment.
+- **Waveform.** The Session view streams the session's loudness in
+  bounded chunks, coloured by speaker (with dark-mode-safe colours),
+  with bookmark markers; click it to hear that moment.
 - **Library pins, names and week groups.** Star a session to pin it first;
   the unfiltered list groups under "This week" / "Week of …"
   headers. Each row shows the session's name and date, then its
-  duration, speakers and source. Rename a session that is not tied
-  to an Outlook calendar event; Delete removes a session permanently,
-  after a confirmation. A speaker filter narrows the Library by who spoke, and
-  the footer shows free disk space and what retention would delete.
+  duration, speakers and source. Right-click or use the footer buttons
+  to Open, Star, Rename (when not tied to an Outlook event), or Delete
+  permanently after confirmation. A speaker filter narrows the Library
+  by who spoke, and the footer shows free disk space and what retention
+  would delete.
 - **Keyboard shortcuts, dark mode, tray.** Ctrl+B bookmark,
   Ctrl+P pause/resume, Ctrl+K jump to search (in-app only); the
   Dark mode checkbox in Settings switches light ↔ dark and
@@ -649,8 +656,8 @@ searchable record of what you said and decided while working.
 **No Python?** Use the standalone installer instead — `OffAir.exe`
 runs with no Python, pip, or build tools (it exists because
 `pip install` can fail building PyAV from source when no wheel
-matches your Python). Grab `OffAir-Setup-1.0.8.exe` from the
-[v1.0.8 release](https://github.com/jshearin01/OffAir/releases/tag/v1.0.8)
+matches your Python). Grab `OffAir-Setup-1.0.9.exe` from the
+[v1.0.9 release](https://github.com/jshearin01/OffAir/releases/tag/v1.0.9)
 and run it; details in [docs/PACKAGING.md](docs/PACKAGING.md).
 The installer is unsigned, so Windows SmartScreen will ask you to
 click "More info" then "Run anyway" on first install.

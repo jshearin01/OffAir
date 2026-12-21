@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import logging
 import sys
+import threading
 
 logger = logging.getLogger("offair.compute")
 
@@ -51,6 +52,7 @@ SHERPA_GPU_PROVIDER_OTHER: str = "cuda"
 
 
 _webgpu_registered = False
+_webgpu_lock = threading.Lock()
 
 
 def _register_webgpu_plugin(ort) -> None:
@@ -64,14 +66,18 @@ def _register_webgpu_plugin(ort) -> None:
     global _webgpu_registered
     if _webgpu_registered:
         return
-    _webgpu_registered = True
-    try:
-        import onnxruntime_ep_webgpu as ep
-        ort.register_execution_provider_library(
-            ep.get_ep_name(), ep.get_library_path())
-        logger.info("WebGPU provider package found and registered")
-    except Exception:  # noqa: BLE001 — optional package
-        pass
+    with _webgpu_lock:
+        if _webgpu_registered:
+            return
+        try:
+            import onnxruntime_ep_webgpu as ep
+            ort.register_execution_provider_library(
+                ep.get_ep_name(), ep.get_library_path())
+            logger.info("WebGPU provider package found and registered")
+        except Exception:  # noqa: BLE001 — optional package
+            pass
+        finally:
+            _webgpu_registered = True
 
 
 def available_onnx_providers() -> list[str]:

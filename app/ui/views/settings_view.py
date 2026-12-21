@@ -180,10 +180,9 @@ def build_settings_view(win) -> QWidget:
     tinyfix_row.addStretch(1)
     advanced_layout.addLayout(tinyfix_row)
     tinyfix_hint = _HintLabel(
-        "Careful is the default: on the fixture transcript it made "
-        "no wrong changes, where balanced made one. Balanced fixes "
-        "a few more wrong words; switch to it if a transcript has "
-        "many obvious mix-ups.")
+        "Careful is the default and only fixes high-confidence "
+        "word mix-ups. Balanced fixes more potential mix-ups if a "
+        "transcript has frequent homophone errors.")
     tinyfix_hint.setObjectName("hint")
     tinyfix_hint.setWordWrap(True)
     advanced_layout.addWidget(tinyfix_hint)

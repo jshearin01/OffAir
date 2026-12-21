@@ -1,4 +1,4 @@
-""""Chunked (near-live) transcription — PRD Phase 4.
+"""Chunked (near-live) transcription — PRD Phase 4.
 
 :class:`ChunkedTranscriber` slices audio into windows and
 transcribes one window at a time with the Phase 2 engine, so a
@@ -38,8 +38,10 @@ from __future__ import annotations
 import difflib
 import json
 import logging
+import os
 import re
 import time
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
@@ -99,6 +101,36 @@ class ChunkResult:
         return self.wall_seconds / duration if duration else None
 
 
+def compute_chunk_windows(duration: float, *,
+                          chunk_seconds: float = DEFAULT_CHUNK_SECONDS,
+                          overlap_seconds: float = DEFAULT_OVERLAP_SECONDS
+                          ) -> list[tuple[float, float]]:
+    """Compute fixed ``(start, end)`` windows for an audio duration."""
+    if not MIN_CHUNK_SECONDS <= chunk_seconds <= MAX_CHUNK_SECONDS:
+        raise ValueError(
+            f"chunk_seconds must be {MIN_CHUNK_SECONDS}–{MAX_CHUNK_SECONDS}, "
+            f"got {chunk_seconds}")
+    if not 0.0 <= overlap_seconds < chunk_seconds:
+        raise ValueError(
+            f"overlap_seconds must be 0–chunk_seconds, got {overlap_seconds}")
+    if duration <= 0:
+        raise ValueError("No audio duration to chunk")
+    step = chunk_seconds - overlap_seconds
+    windows: list[tuple[float, float]] = []
+    start = 0.0
+    while start < duration:
+        end = min(duration, start + chunk_seconds)
+        windows.append((round(start, 3), round(end, 3)))
+        if end >= duration:
+            break
+        start += step
+    # Drop a trailing sliver (<1 s) — its words are already covered
+    # by the previous window's overlap.
+    if len(windows) > 1 and windows[-1][1] - windows[-1][0] < 1.0:
+        windows.pop()
+    return windows
+
+
 def split_wav_into_chunks(wav_path: str | Path, *,
                           chunk_seconds: float = DEFAULT_CHUNK_SECONDS,
                           overlap_seconds: float | None = None,
@@ -139,20 +171,8 @@ def split_wav_into_chunks(wav_path: str | Path, *,
     duration = len(samples) / rate if rate else 0.0
     if duration <= 0:
         raise ValueError(f"No audio in {wav_path}")
-    step = chunk_seconds - overlap_seconds
-    windows: list[tuple[float, float]] = []
-    start = 0.0
-    while start < duration:
-        end = min(duration, start + chunk_seconds)
-        windows.append((round(start, 3), round(end, 3)))
-        if end >= duration:
-            break
-        start += step
-    # Drop a trailing sliver (<1 s) — its words are already covered
-    # by the previous window's overlap.
-    if len(windows) > 1 and windows[-1][1] - windows[-1][0] < 1.0:
-        windows.pop()
-    return windows
+    return compute_chunk_windows(
+        duration, chunk_seconds=chunk_seconds, overlap_seconds=overlap_seconds)
 
 def _frame_db(samples: np.ndarray, rate: int) -> np.ndarray:
     """Per-20 ms-frame RMS level in dBFS (numpy only)."""
@@ -346,7 +366,13 @@ def save_live_transcript(session_dir: str | Path, *, model: str,
         "segments": [s.to_dict() for s in segments],
     }
     path = Path(session_dir) / TRANSCRIPT_LIVE_FILE
-    path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        os.replace(tmp, path)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
     return path
 
 
@@ -491,7 +517,12 @@ class ChunkedTranscriber:
             if segment.end <= self._watermark + 0.2:
                 return False
             words = segment.text.split()
-            norm = self._norm_words(segment.text)
+            norm: list[str] = []
+            norm_word_idx: list[int] = []
+            for w_idx, raw_word in enumerate(words):
+                for tok in self._norm_words(raw_word):
+                    norm.append(tok)
+                    norm_word_idx.append(w_idx)
             emitted: list[str] = []
             for prev in self.segments[-4:]:
                 emitted.extend(self._norm_words(prev.text))
@@ -503,15 +534,6 @@ class ChunkedTranscriber:
                     break
             if not trim and segment.start <= self._watermark - max(
                     0.75, self.overlap_seconds / 2):
-                # Fuzzy stitch: the overlap copy often differs by
-                # a word or two ("friday 7th november" vs "friday
-                # the 7th of november"), so exact suffix matching
-                # misses it. Chain matching blocks from this
-                # segment's opening to near the emitted tail's end
-                # and trim through the last one. Gated to segments
-                # starting well inside the overlap, so a genuinely
-                # new segment that merely resembles the previous
-                # one is never trimmed.
                 matcher = difflib.SequenceMatcher(
                     None, emitted, norm, autojunk=False)
                 blocks = [(a, b, n) for a, b, n
@@ -526,18 +548,25 @@ class ChunkedTranscriber:
                         last_end = b + n
                         if a + n >= len(emitted) - 2 and matched >= 4:
                             trim = last_end
-            if trim >= len(words):
+            if trim >= len(norm) and norm:
                 return False
             if trim:
-                span = segment.end - segment.start
-                segment = Segment(
-                    start=segment.start + span * trim / len(words),
-                    end=segment.end,
-                    text=" ".join(words[trim:]),
-                    speaker=segment.speaker)
-                key = (round(segment.start, 1), segment.text.strip())
-                if key in self._seen:
+                # Map normalized token count back to the source word index
+                # (punctuation/hyphens split 1 raw word into 2+ norm tokens).
+                word_trim = (norm_word_idx[trim]
+                             if trim < len(norm_word_idx) else len(words))
+                if word_trim >= len(words):
                     return False
+                if word_trim:
+                    span = segment.end - segment.start
+                    segment = Segment(
+                        start=segment.start + span * word_trim / len(words),
+                        end=segment.end,
+                        text=" ".join(words[word_trim:]),
+                        speaker=segment.speaker)
+                    key = (round(segment.start, 1), segment.text.strip())
+                    if key in self._seen:
+                        return False
         self._seen.add(key)
         self.segments.append(segment)
         if self.on_segment is not None:
@@ -549,21 +578,20 @@ class ChunkedTranscriber:
                            start: float, end: float, index: int,
                            work_dir: Path,
                            mic_samples: np.ndarray | None = None,
-                           system_samples: np.ndarray | None = None
+                           system_samples: np.ndarray | None = None,
+                           mic_rate: int | None = None,
+                           system_rate: int | None = None,
                            ) -> ChunkResult:
         """Transcribe one window; offset segments to absolute time."""
         chunk_path = work_dir / f"chunk-{index:03d}.wav"
         _write_chunk_wav(samples, rate, start, end, chunk_path)
         engine = self._get_engine()
         started = time.monotonic()
-        # Near-live chunks are not VAD-gated: the gate applies
-        # to whole-file transcription only (see
-        # app/transcription/vad.py), chunk behaviour is
-        # unchanged.
         transcribe_kwargs: dict = {"use_vad": False}
         if self.is_cancelled is not None:
             transcribe_kwargs["is_cancelled"] = self.is_cancelled
         result = engine.transcribe_file(chunk_path, **transcribe_kwargs)
+        self._last_window_cancelled = bool(getattr(result, "cancelled", False))
         wall = time.monotonic() - started
         self.total_wall_seconds += wall
         segments = [Segment(start=s.start + start, end=s.end + start,
@@ -573,7 +601,8 @@ class ChunkedTranscriber:
         # both tracks are available for this window.
         if mic_samples is not None and system_samples is not None:
             labelled = label_segments_dual(
-                segments, mic_samples, rate, system_samples, rate)
+                segments, mic_samples, mic_rate or rate,
+                system_samples, system_rate or rate)
             for seg, lab in zip(segments, labelled):
                 seg.speaker = lab.speaker
         kept = [s for s in segments if self._append(s)]
@@ -592,14 +621,7 @@ class ChunkedTranscriber:
                      mic_path: str | Path | None = None,
                      system_path: str | Path | None = None
                      ) -> list[ChunkResult]:
-        """Chunk a finished WAV and transcribe it progressively.
-
-        Returns one ChunkResult per window. ``work_dir`` (default:
-        a ``nearlive-chunks`` folder next to the audio) holds the
-        temporary chunk WAVs; they are removed afterwards. With
-        ``mic_path`` / ``system_path`` given, provisional labels
-        come from dual-channel energy instead of ``"Provisional"``.
-        """
+        """Chunk a finished WAV and transcribe it progressively."""
         wav_path = Path(wav_path)
         samples, rate = load_wav_mono(wav_path)
         mic_samples = mic_rate = None
@@ -612,8 +634,9 @@ class ChunkedTranscriber:
                 samples, rate, final=True,
                 overlap_seconds=self.overlap_seconds)
         else:
-            windows = split_wav_into_chunks(
-                wav_path, chunk_seconds=self.chunk_seconds,
+            duration = len(samples) / rate if rate else 0.0
+            windows = compute_chunk_windows(
+                duration, chunk_seconds=self.chunk_seconds,
                 overlap_seconds=self.overlap_seconds)
         work = Path(work_dir) if work_dir else wav_path.parent / "nearlive-chunks"
         work.mkdir(parents=True, exist_ok=True)
@@ -624,7 +647,10 @@ class ChunkedTranscriber:
                     break
                 results.append(self._transcribe_window(
                     samples, rate, start, end, i, work,
-                    mic_samples=mic_samples, system_samples=sys_samples))
+                    mic_samples=mic_samples, system_samples=sys_samples,
+                    mic_rate=mic_rate, system_rate=sys_rate))
+                if getattr(self, "_last_window_cancelled", False):
+                    break
                 self._watermark = end
         finally:
             for tmp in work.glob("chunk-*.wav"):
@@ -639,29 +665,12 @@ class ChunkedTranscriber:
                           mic_path: str | Path | None = None,
                           system_path: str | Path | None = None
                           ) -> list[ChunkResult]:
-        """Near-live during recording: transcribe newly completed windows.
-
-        Reads the (possibly still growing) WAV, transcribes every
-        full window ending before the current watermark, and advances
-        the watermark. Windows that are not yet complete are left
-        for the next call. Returns the chunks transcribed in this
-        call (possibly empty). Callers should pass a snapshot copy
-        of the file if capture is still writing the original.
-        """
+        """Near-live during recording: transcribe newly completed windows."""
         wav_path = Path(wav_path)
         samples, rate = load_wav_mono(wav_path)
         duration = len(samples) / rate if rate else 0.0
-        # Windows are anchored at the watermark (minus the overlap),
-        # not at zero: precomputed windows anchored at 0 would skip
-        # the audio between the watermark and the next window start.
-        # Only *full* windows are transcribed live — a partial tail
-        # is left for the next call (or for process_file at stop).
         anchor = max(0.0, self._watermark - self.overlap_seconds)
         if self.pause_chunking:
-            # Only settled windows: a cut at an observed break, or
-            # the quietest-boundary fallback once the max window
-            # is fully available. Anything else waits for the
-            # next poll, so windows do not depend on poll timing.
             due = pause_aware_windows(
                 samples, rate, start=anchor, available_end=duration,
                 final=False, overlap_seconds=self.overlap_seconds)
@@ -675,10 +684,11 @@ class ChunkedTranscriber:
                 start += step
         if not due:
             return []
-        mic_samples = sys_samples = None
+        mic_samples = mic_rate = None
+        sys_samples = sys_rate = None
         if mic_path is not None and system_path is not None:
-            mic_samples, _ = load_wav_mono(mic_path)
-            sys_samples, _ = load_wav_mono(system_path)
+            mic_samples, mic_rate = load_wav_mono(mic_path)
+            sys_samples, sys_rate = load_wav_mono(system_path)
         work = Path(work_dir) if work_dir else wav_path.parent / "nearlive-chunks"
         work.mkdir(parents=True, exist_ok=True)
         results: list[ChunkResult] = []
@@ -690,7 +700,10 @@ class ChunkedTranscriber:
                 index = base_index + i
                 results.append(self._transcribe_window(
                     samples, rate, start, end, index, work,
-                    mic_samples=mic_samples, system_samples=sys_samples))
+                    mic_samples=mic_samples, system_samples=sys_samples,
+                    mic_rate=mic_rate, system_rate=sys_rate))
+                if getattr(self, "_last_window_cancelled", False):
+                    break
                 self._watermark = end
         finally:
             for tmp in work.glob("chunk-*.wav"):
@@ -705,22 +718,7 @@ class ChunkedTranscriber:
                mic_path: str | Path | None = None,
                system_path: str | Path | None = None
                ) -> list[ChunkResult]:
-        """Transcribe everything after the watermark to the end of file.
-
-        The Stop/finalize tail pass: first any full windows still
-        due (e.g. live transcription died early, or the last poll
-        tick was minutes ago), then the final partial window —
-        audio from ``watermark − overlap`` to the file end — as one
-        chunk, however short it is: a sub-1 s sliver is still
-        transcribed when it holds audio past the watermark (its
-        words are new — only the overlap part was covered before),
-        and only a tail with no new audio at all is skipped.
-        Segments go through the same dedup as live chunks, so
-        merging live + tail never duplicates a word. After this
-        call the watermark is the file duration. When
-        ``is_cancelled`` fires the remaining windows are skipped
-        and the chunks done so far are returned.
-        """
+        """Transcribe everything after the watermark to the end of file."""
         wav_path = Path(wav_path)
         results = self.process_new_audio(
             wav_path, work_dir=work_dir, mic_path=mic_path,
@@ -733,18 +731,21 @@ class ChunkedTranscriber:
             return results
         if self.is_cancelled is not None and self.is_cancelled():
             return results
-        mic_samples = sys_samples = None
+        mic_samples = mic_rate = None
+        sys_samples = sys_rate = None
         if mic_path is not None and system_path is not None:
-            mic_samples, _ = load_wav_mono(mic_path)
-            sys_samples, _ = load_wav_mono(system_path)
+            mic_samples, mic_rate = load_wav_mono(mic_path)
+            sys_samples, sys_rate = load_wav_mono(system_path)
         work = (Path(work_dir) if work_dir
                 else wav_path.parent / "nearlive-chunks")
         work.mkdir(parents=True, exist_ok=True)
         try:
             results.append(self._transcribe_window(
                 samples, rate, start, duration, self.chunks_done, work,
-                mic_samples=mic_samples, system_samples=sys_samples))
-            self._watermark = duration
+                mic_samples=mic_samples, system_samples=sys_samples,
+                mic_rate=mic_rate, system_rate=sys_rate))
+            if not getattr(self, "_last_window_cancelled", False):
+                self._watermark = duration
         finally:
             for tmp in work.glob("chunk-*.wav"):
                 try:

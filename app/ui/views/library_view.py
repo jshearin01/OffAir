@@ -108,8 +108,10 @@ if QT_AVAILABLE:
                 return super().sizeHint(option, index)
             title_font = QFont(option.font)
             title_font.setBold(True)
-            height = (QFontMetrics(title_font).lineSpacing()
-                      + QFontMetrics(option.font).lineSpacing() + 16)
+            height = max(
+                48,
+                QFontMetrics(title_font).lineSpacing()
+                + QFontMetrics(option.font).lineSpacing() + 16)
             return QSize(200, height)
 
 from app.config import DEFAULT_SEARCH_MODE, SEARCH_MODES
@@ -203,6 +205,8 @@ def build_library_view(win) -> QWidget:
         Qt.ShortcutContext.WidgetWithChildrenShortcut)
     win.library_delete_shortcut.activated.connect(win._on_library_delete)
     win.library_list.itemClicked.connect(win._on_library_clicked)
+    win.library_list.itemSelectionChanged.connect(
+        win._update_library_action_buttons)
     win.library_list.itemDoubleClicked.connect(win._on_library_open)
     layout.addWidget(win.library_list, 1)
     open_row = QHBoxLayout()

@@ -9,6 +9,7 @@ or UI code.
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -656,14 +657,17 @@ class AppConfig:
         if not 5.0 <= float(self.nearlive_chunk_seconds) <= 60.0:
             raise ValueError(
                 "nearlive_chunk_seconds must be between 5 and 60")
+        import math
         if (self.audio_retention_hours is not None
-                and not float(self.audio_retention_hours) > 0):
+                and (not math.isfinite(float(self.audio_retention_hours))
+                     or not float(self.audio_retention_hours) > 0)):
             raise ValueError(
                 "audio_retention_hours must be positive or None")
         if not int(self.disk_warning_threshold_bytes) > 0:
             raise ValueError(
                 "disk_warning_threshold_bytes must be positive")
-        if not float(self.enterprise_cleanup_timeout_seconds) > 0:
+        if (not math.isfinite(float(self.enterprise_cleanup_timeout_seconds))
+                or not float(self.enterprise_cleanup_timeout_seconds) > 0):
             raise ValueError(
                 "enterprise_cleanup_timeout_seconds must be positive")
         if not str(self.enterprise_cleanup_claude_command).strip():
@@ -701,6 +705,72 @@ _SETTINGS_KEYS: tuple[str, ...] = (
     "tinyfix_enabled", "tinyfix_mode", "tinyfix_enabled_explicit",
     "use_gpu", "vad_enabled",
 )
+
+_BOOL_SETTINGS_KEYS: frozenset[str] = frozenset({
+    "hf_token_configured", "near_live_enabled",
+    "nearlive_pause_chunking",
+    "ollama_enabled", "auto_process_recordings",
+    "auto_detect_teams", "outlook_link_enabled",
+    "transcript_polish_enabled",
+    "enterprise_cleanup_enabled",
+    "whisper_model_explicit", "preroll_enabled",
+    "tinyfix_enabled", "tinyfix_enabled_explicit",
+    "use_gpu", "vad_enabled",
+})
+
+
+def _coerce_bool(value) -> bool:
+    """Parse a JSON boolean strictly so ``"false"``/``"0"`` never turns True."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int) and value in (0, 1):
+        return bool(value)
+    if isinstance(value, str):
+        low = value.strip().lower()
+        if low in ("true", "1", "yes", "on"):
+            return True
+        if low in ("false", "0", "no", "off"):
+            return False
+    raise ValueError(f"invalid boolean value: {value!r}")
+
+
+def _coerce_int(value) -> int:
+    if isinstance(value, bool):
+        raise ValueError(f"boolean not allowed for int setting: {value!r}")
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ValueError(f"non-finite float not allowed for int setting: {value!r}")
+    return int(value)
+
+
+def _coerce_float(value) -> float:
+    if isinstance(value, bool):
+        raise ValueError(f"boolean not allowed for float setting: {value!r}")
+    out = float(value)
+    if not math.isfinite(out):
+        raise ValueError(f"non-finite float not allowed: {value!r}")
+    return out
+
+
+def _coerce_setting(key: str, value):
+    if key == "output_root":
+        return Path(str(value))
+    if key in ("semantic_model_dir", "sherpa_model_dir"):
+        return Path(str(value)) if value else None
+    if key == "sherpa_expected_speakers":
+        return _coerce_int(value)
+    if key == "sherpa_clustering_threshold":
+        return _coerce_float(value)
+    if key in _BOOL_SETTINGS_KEYS:
+        return _coerce_bool(value)
+    if key == "enterprise_cleanup_timeout_seconds":
+        return _coerce_float(value)
+    if key == "audio_retention_hours":
+        return None if value is None else _coerce_float(value)
+    if key == "disk_warning_threshold_bytes":
+        return _coerce_int(value)
+    if key in ("preroll_seconds", "nearlive_chunk_seconds"):
+        return _coerce_float(value)
+    return value
 
 
 def default_settings_path() -> Path:
@@ -769,46 +839,27 @@ def config_from_settings(data: dict) -> AppConfig:
     default for that key (a single bad value never breaks startup).
     """
     data = data if isinstance(data, dict) else {}
-    kwargs: dict = {}
+    coerced: dict = {}
     for key in _SETTINGS_KEYS:
         if key not in data:
             continue
-        value = data[key]
         try:
-            if key == "output_root":
-                kwargs[key] = Path(str(value))
-            elif key in ("semantic_model_dir", "sherpa_model_dir"):
-                kwargs[key] = Path(str(value)) if value else None
-            elif key == "sherpa_expected_speakers":
-                kwargs[key] = int(value)
-            elif key == "sherpa_clustering_threshold":
-                kwargs[key] = float(value)
-            elif key in ("hf_token_configured", "near_live_enabled",
-                         "nearlive_pause_chunking",
-                         "ollama_enabled", "auto_process_recordings",
-                         "auto_detect_teams", "outlook_link_enabled",
-                         "transcript_polish_enabled",
-                         "enterprise_cleanup_enabled",
-                         "whisper_model_explicit", "preroll_enabled",
-                         "tinyfix_enabled", "tinyfix_enabled_explicit",
-                         "use_gpu", "vad_enabled"):
-                kwargs[key] = bool(value)
-            elif key == "enterprise_cleanup_timeout_seconds":
-                kwargs[key] = float(value)
-            elif key == "audio_retention_hours":
-                kwargs[key] = None if value is None else float(value)
-            elif key == "disk_warning_threshold_bytes":
-                kwargs[key] = int(value)
-            elif key == "preroll_seconds":
-                kwargs[key] = float(value)
-            elif key == "nearlive_chunk_seconds":
-                kwargs[key] = float(value)
-            else:
-                kwargs[key] = value
-            # Validate one key at a time so a bad value falls back.
-            AppConfig(**kwargs)
+            coerced[key] = _coerce_setting(key, data[key])
         except (ValueError, TypeError, OSError):
-            kwargs.pop(key, None)
+            continue
+    # Fast path: validate all coerced keys in one AppConfig construction.
+    # Only fall back to per-key isolation if any key fails validation.
+    try:
+        AppConfig(**coerced)
+        kwargs = coerced
+    except (ValueError, TypeError, OSError):
+        kwargs = {}
+        for key, value in coerced.items():
+            kwargs[key] = value
+            try:
+                AppConfig(**kwargs)
+            except (ValueError, TypeError, OSError):
+                kwargs.pop(key, None)
     if "whisper_model_explicit" not in data:
         # Pre-flag settings file (before Nov 20 2026, Item 8):
         # infer explicitness from the stored model. A stored model
@@ -853,11 +904,22 @@ def save_settings(config: AppConfig,
     the boolean ``hf_token_configured`` flag. Returns the path used.
     """
     import json
+    import os
+    import tempfile
 
     target = Path(path) if path is not None else default_settings_path()
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(settings_to_dict(config), indent=2),
-                      encoding="utf-8")
+    payload = json.dumps(settings_to_dict(config), indent=2)
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(target.parent), prefix=f".{target.name}.", suffix=".tmp")
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(payload)
+        os.replace(tmp_path, target)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
     return target
 
 

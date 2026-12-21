@@ -204,7 +204,7 @@ def _basic_tokenize(text: str) -> list[str]:
     for char in text:
         if char.isspace():
             flush()
-        elif char in _PUNCTUATION:
+        elif char in _PUNCTUATION or unicodedata.category(char).startswith("P"):
             flush()
             tokens.append(char)
         else:
@@ -292,6 +292,25 @@ def _mean_pool(last_hidden_state: np.ndarray,
 
 
 # --- MiniLM embedder ---------------------------------------------------------
+import threading as _threading
+
+_EMBEDDER_CACHE_LOCK = _threading.Lock()
+_SHARED_EMBEDDERS: dict[tuple[str, bool], "MiniLMEmbedder"] = {}
+
+
+def _get_shared_embedder(model_dir: str | Path | None,
+                         use_gpu: bool) -> "MiniLMEmbedder":
+    resolved = str((Path(model_dir) if model_dir is not None
+                    else default_model_dir()).resolve())
+    key = (resolved, bool(use_gpu))
+    with _EMBEDDER_CACHE_LOCK:
+        embedder = _SHARED_EMBEDDERS.get(key)
+        if embedder is None:
+            embedder = MiniLMEmbedder(model_dir=model_dir, use_gpu=use_gpu)
+            _SHARED_EMBEDDERS[key] = embedder
+        return embedder
+
+
 class MiniLMEmbedder:
     """all-MiniLM-L6-v2 via onnxruntime (CPU-first), lazily loaded.
 
@@ -309,30 +328,29 @@ class MiniLMEmbedder:
         self._session = None
         self._tokenizer: WordPieceTokenizer | None = None
         self._model_path: Path | None = None
+        self._input_names: set[str] | None = None
+        self._output_names: list[str] | None = None
+        self._load_lock = _threading.Lock()
 
     # ------------------------------------------------------------ download ---
     def _download(self, remote_path: str, local_path: Path,
                   progress=None) -> None:
-        """Download one file from the public HF repo (staged).
+        """Download one file from the public HF repo (staged)."""
+        import os
+        import tempfile
 
-        The download goes to a temp file, is verified there
-        (pinned size + SHA-256 + markup sniff), and only then
-        atomically replaces ``local_path`` — a corrupt,
-        truncated, or block-page download never overwrites a
-        previous good copy.
-
-        Raises ModelDownloadError on any failure (offline, 404,
-        timeout, failed verification) — the caller decides
-        whether to try the next candidate file.
-        """
         url = (f"https://huggingface.co/{SEMANTIC_MODEL_REPO}"
                f"/resolve/main/{remote_path}")
-        tmp_path = local_path.with_suffix(local_path.suffix + ".tmp")
+        local_path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(
+            dir=str(local_path.parent),
+            prefix=f".{local_path.name}.", suffix=".tmp")
+        tmp_path = Path(tmp_name)
         request = urllib.request.Request(
             url, headers={"User-Agent": "OffAir/1.0"})
         try:
             with urllib.request.urlopen(request, timeout=60) as resp, \
-                    open(tmp_path, "wb") as out:
+                    os.fdopen(fd, "wb") as out:
                 total = int(resp.headers.get("Content-Length") or 0)
                 done = 0
                 while True:
@@ -365,14 +383,7 @@ class MiniLMEmbedder:
                 f"({exc}) — retry the download.") from exc
 
     def ensure_downloaded(self, progress=None) -> Path:
-        """Make sure model + vocab exist locally; download if not.
-
-        A cached file is used only when it passes verification
-        (pinned size + SHA-256 + markup sniff); a cached file
-        that fails is discarded and re-downloaded. Returns the
-        model file path. The int8 model is tried first, then
-        the fp32 model.
-        """
+        """Make sure model + vocab exist locally; download if not."""
         self.model_dir.mkdir(parents=True, exist_ok=True)
         vocab_path = self.model_dir / SEMANTIC_VOCAB_FILE
         vocab_bytes, vocab_sha256 = SEMANTIC_MODEL_SPECS[SEMANTIC_VOCAB_FILE]
@@ -405,29 +416,36 @@ class MiniLMEmbedder:
         """Lazy load: download if needed, then build the session."""
         if self._session is not None:
             return
-        try:
-            self._model_path = self.ensure_downloaded(progress)
-        except ModelDownloadError as exc:
-            raise ModelNotAvailableError(str(exc)) from exc
-        try:
-            import onnxruntime as ort
-        except ImportError as exc:
-            raise ModelNotAvailableError(
-                "onnxruntime is not installed — run "
-                "`pip install -r requirements.txt`.") from exc
-        vocab_path = self.model_dir / SEMANTIC_VOCAB_FILE
-        try:
-            self._tokenizer = WordPieceTokenizer.from_vocab_file(
-                vocab_path)
-            options = ort.SessionOptions()
-            self._session = create_onnx_session(
-                self._model_path, use_gpu=self.use_gpu,
-                label="MiniLM search model", session_options=options)
-        except Exception as exc:  # noqa: BLE001 — surfaced as guidance
-            raise ModelNotAvailableError(
-                f"Could not load the MiniLM model from "
-                f"{self.model_dir} ({exc}). Delete that folder and "
-                f"retry — it will be re-downloaded.") from exc
+        with self._load_lock:
+            if self._session is not None:
+                return
+            try:
+                self._model_path = self.ensure_downloaded(progress)
+            except ModelDownloadError as exc:
+                raise ModelNotAvailableError(str(exc)) from exc
+            try:
+                import onnxruntime as ort
+            except ImportError as exc:
+                raise ModelNotAvailableError(
+                    "onnxruntime is not installed — run "
+                    "`pip install -r requirements.txt`.") from exc
+            vocab_path = self.model_dir / SEMANTIC_VOCAB_FILE
+            try:
+                self._tokenizer = WordPieceTokenizer.from_vocab_file(
+                    vocab_path)
+                options = ort.SessionOptions()
+                self._session = create_onnx_session(
+                    self._model_path, use_gpu=self.use_gpu,
+                    label="MiniLM search model", session_options=options)
+                self._input_names = {
+                    inp.name for inp in self._session.get_inputs()}
+                self._output_names = [
+                    out.name for out in self._session.get_outputs()]
+            except Exception as exc:  # noqa: BLE001 — surfaced as guidance
+                raise ModelNotAvailableError(
+                    f"Could not load the MiniLM model from "
+                    f"{self.model_dir} ({exc}). Delete that folder and "
+                    f"retry — it will be re-downloaded.") from exc
 
     # ------------------------------------------------------------ embed ------
     def embed(self, texts: list[str],
@@ -437,6 +455,13 @@ class MiniLMEmbedder:
             return np.zeros((0, SEMANTIC_MODEL_DIM), dtype=np.float32)
         self._load(progress)
         assert self._tokenizer is not None and self._session is not None
+        input_names = (self._input_names if self._input_names is not None
+                       else {inp.name for inp in self._session.get_inputs()})
+        output_names = (self._output_names if self._output_names is not None
+                        else [out.name for out in self._session.get_outputs()])
+        need_type_ids = "token_type_ids" in input_names
+        hidden_idx = (output_names.index("last_hidden_state")
+                      if "last_hidden_state" in output_names else 0)
         outputs: list[np.ndarray] = []
         for start in range(0, len(texts), EMBED_BATCH_SIZE):
             batch = texts[start:start + EMBED_BATCH_SIZE]
@@ -445,22 +470,16 @@ class MiniLMEmbedder:
             input_ids = np.zeros((len(batch), max_len), dtype=np.int64)
             attention_mask = np.zeros((len(batch), max_len),
                                       dtype=np.int64)
-            token_type_ids = np.zeros((len(batch), max_len),
-                                      dtype=np.int64)
             for i, (ids, mask) in enumerate(encoded):
                 input_ids[i, :len(ids)] = ids
                 attention_mask[i, :len(mask)] = mask
             feed: dict[str, np.ndarray] = {"input_ids": input_ids,
                                            "attention_mask": attention_mask}
-            input_names = {inp.name
-                           for inp in self._session.get_inputs()}
-            if "token_type_ids" in input_names:
-                feed["token_type_ids"] = token_type_ids
+            if need_type_ids:
+                feed["token_type_ids"] = np.zeros(
+                    (len(batch), max_len), dtype=np.int64)
             result = self._session.run(None, feed)
-            output_names = [out.name
-                            for out in self._session.get_outputs()]
-            hidden = result[output_names.index("last_hidden_state")] \
-                if "last_hidden_state" in output_names else result[0]
+            hidden = result[hidden_idx]
             outputs.append(_mean_pool(
                 np.asarray(hidden, dtype=np.float32), attention_mask))
         return np.concatenate(outputs, axis=0).astype(np.float32)
@@ -611,50 +630,75 @@ class SemanticSearchIndex:
     def _connect(self) -> sqlite3.Connection:
         if self._conn is None:
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
-            self._conn = sqlite3.connect(str(self.db_path))
+            self._conn = sqlite3.connect(str(self.db_path), timeout=5.0)
+            self._conn.execute("PRAGMA journal_mode=WAL")
+            self._conn.execute("PRAGMA busy_timeout=5000")
             self._conn.executescript(_SCHEMA)
             self._conn.commit()
         return self._conn
 
+    def __enter__(self) -> "SemanticSearchIndex":
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        self.close()
+
     def _embedder_or_default(self) -> MiniLMEmbedder:
         if self._embedder is None:
-            self._embedder = MiniLMEmbedder(
-                model_dir=self._model_dir, use_gpu=self._use_gpu)
+            self._embedder = _get_shared_embedder(
+                self._model_dir, self._use_gpu)
         return self._embedder
 
     @staticmethod
     def _transcript_hash(session_dir: Path) -> str | None:
-        """SHA-256 of transcript.json (or .txt), or None if absent."""
+        """SHA-256 of transcript.json (or .txt) + speakers.json, or None."""
+        digest = hashlib.sha256()
+        found = False
         for name in ("transcript.json", "transcript.txt"):
             path = session_dir / name
             if path.exists():
                 try:
-                    return hashlib.sha256(
-                        path.read_bytes()).hexdigest()
+                    digest.update(path.read_bytes())
+                    found = True
+                    break
                 except OSError:
                     return None
-        return None
+        if not found:
+            return None
+        speakers_path = session_dir / "speakers.json"
+        if speakers_path.exists():
+            try:
+                digest.update(b"\x00speakers\x00")
+                digest.update(speakers_path.read_bytes())
+            except OSError:
+                pass
+        return digest.hexdigest()
 
     def _load_segments(self, session_dir: Path) -> list[Segment] | None:
-        """Segments for a session, or None if it has no transcript."""
+        """Segments for a session (with speaker renames applied), or None."""
         path = session_dir / "transcript.json"
         if not path.exists():
             return None
         try:
-            return load_transcript_json(path)
+            segments = load_transcript_json(path)
         except Exception:  # noqa: BLE001 — a bad transcript is skipped
             logger.warning("Could not read transcript in %s",
                            session_dir, exc_info=True)
             return None
+        try:
+            from app.diarization.names import load_speaker_names
+            names = load_speaker_names(session_dir)
+        except Exception:  # noqa: BLE001
+            names = {}
+        if names:
+            for seg in segments:
+                spk = getattr(seg, "speaker", None)
+                if spk and spk in names:
+                    seg.speaker = names[spk]
+        return segments
 
     def remove_session(self, session_id: str) -> int:
-        """Delete every index row for ``session_id`` (chunks + state).
-
-        Used by session delete: a deleted session must leave no
-        search entries behind. Returns the rows removed. A missing
-        index file is a no-op (0) — no empty database is created
-        just to delete from it.
-        """
+        """Delete every index row for ``session_id`` (chunks + state)."""
         if not self.db_path.exists():
             return 0
         conn = self._connect()
@@ -668,26 +712,28 @@ class SemanticSearchIndex:
         return chunks + state
 
     # ------------------------------------------------------------ indexing ---
-    def index_session(self, session_dir: str | Path) -> int:
-        """Index one session. Returns chunks indexed (0 = skipped).
-
-        Sessions with no transcript, or whose transcript hash
-        matches the last index run, are skipped without touching
-        the model — a search over an up-to-date library never
-        downloads or loads anything.
-        """
+    def index_session(self, session_dir: str | Path,
+                      _known_hashes: dict[str, str] | None = None) -> int:
+        """Index one session. Returns chunks indexed (0 = skipped)."""
         session_dir = Path(session_dir)
         session_id = session_dir.name
-        segments = self._load_segments(session_dir)
-        if not segments:
+        transcript_path = session_dir / "transcript.json"
+        if not transcript_path.exists():
             return 0
         transcript_hash = self._transcript_hash(session_dir)
         conn = self._connect()
-        row = conn.execute(
-            "SELECT transcript_hash FROM index_state "
-            "WHERE session_id = ?", (session_id,)).fetchone()
-        if (row is not None and transcript_hash is not None
-                and row[0] == transcript_hash):
+        if _known_hashes is not None:
+            existing_hash = _known_hashes.get(session_id)
+        else:
+            row = conn.execute(
+                "SELECT transcript_hash FROM index_state "
+                "WHERE session_id = ?", (session_id,)).fetchone()
+            existing_hash = row[0] if row is not None else None
+        if (existing_hash is not None and transcript_hash is not None
+                and existing_hash == transcript_hash):
+            return 0
+        segments = self._load_segments(session_dir)
+        if not segments:
             return 0
         chunks = build_chunks(session_id, segments)
         if not chunks:
@@ -695,34 +741,53 @@ class SemanticSearchIndex:
         # The model is only loaded when there is actually work.
         embeddings = self._embedder_or_default().embed(
             [c.text for c in chunks])
-        conn.execute("DELETE FROM chunks WHERE session_id = ?",
-                     (session_id,))
-        for chunk, vector in zip(chunks, embeddings):
-            conn.execute(
+        try:
+            conn.execute("DELETE FROM chunks WHERE session_id = ?",
+                         (session_id,))
+            conn.executemany(
                 "INSERT INTO chunks "
                 "(session_id, chunk_id, start_s, end_s, text, embedding)"
                 " VALUES (?, ?, ?, ?, ?, ?)",
-                (chunk.session_id, chunk.chunk_id, chunk.start_s,
-                 chunk.end_s, chunk.text,
-                 np.asarray(vector, dtype=np.float32).tobytes()))
-        conn.execute(
-            "INSERT OR REPLACE INTO index_state "
-            "(session_id, transcript_hash, indexed_at) "
-            "VALUES (?, ?, ?)",
-            (session_id, transcript_hash or "",
-             datetime.now(timezone.utc).isoformat(timespec="seconds")))
-        conn.commit()
+                [(chunk.session_id, chunk.chunk_id, chunk.start_s,
+                  chunk.end_s, chunk.text,
+                  np.asarray(vector, dtype=np.float32).tobytes())
+                 for chunk, vector in zip(chunks, embeddings)])
+            conn.execute(
+                "INSERT OR REPLACE INTO index_state "
+                "(session_id, transcript_hash, indexed_at) "
+                "VALUES (?, ?, ?)",
+                (session_id, transcript_hash or "",
+                 datetime.now(timezone.utc).isoformat(timespec="seconds")))
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
         logger.info("Indexed %s: %d chunks", session_id, len(chunks))
         return len(chunks)
 
     def ensure_indexed(self) -> dict[str, int]:
-        """Index every session that is new or changed.
-
-        Returns {session_id: chunks indexed} (0 for skipped).
-        """
+        """Index every session that is new or changed, pruning deleted ones."""
+        session_dirs = list_sessions(self.output_root)
+        live_ids = {p.name for p in session_dirs}
+        conn = self._connect()
+        known_hashes = dict(conn.execute(
+            "SELECT session_id, transcript_hash FROM index_state").fetchall())
+        stale_ids = set(known_hashes) - live_ids
+        if stale_ids:
+            try:
+                for sid in stale_ids:
+                    conn.execute("DELETE FROM chunks WHERE session_id = ?",
+                                 (sid,))
+                    conn.execute(
+                        "DELETE FROM index_state WHERE session_id = ?", (sid,))
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
         counts: dict[str, int] = {}
-        for session_dir in list_sessions(self.output_root):
-            counts[session_dir.name] = self.index_session(session_dir)
+        for session_dir in session_dirs:
+            counts[session_dir.name] = self.index_session(
+                session_dir, _known_hashes=known_hashes)
         return counts
 
     def rebuild_index(self) -> dict[str, int]:
@@ -748,18 +813,17 @@ class SemanticSearchIndex:
 
     def find_text_chunk(self, session_id: str,
                         query: str) -> SemanticHit | None:
-        """First chunk of ``session_id`` containing ``query``.
-
-        Used by hybrid search for sessions that matched by
-        substring but had no semantic hit. Returns None when the
-        session has no indexed chunk containing the query.
-        """
+        """First chunk of ``session_id`` containing ``query``."""
+        escaped = (query.lower()
+                   .replace("\\", "\\\\")
+                   .replace("%", "\\%")
+                   .replace("_", "\\_"))
         conn = self._connect()
         row = conn.execute(
             "SELECT chunk_id, start_s, end_s, text FROM chunks "
-            "WHERE session_id = ? AND lower(text) LIKE ? "
+            "WHERE session_id = ? AND lower(text) LIKE ? ESCAPE '\\' "
             "ORDER BY chunk_id LIMIT 1",
-            (session_id, f"%{query.lower()}%")).fetchone()
+            (session_id, f"%{escaped}%")).fetchone()
         if row is None:
             return None
         return SemanticHit(session_id=session_id, chunk_id=row[0],
@@ -770,35 +834,51 @@ class SemanticSearchIndex:
     def semantic_search(self, query: str, *, top_k: int = SEMANTIC_DEFAULT_TOP_K,
                         threshold: float = SEMANTIC_DEFAULT_THRESHOLD,
                         ) -> list[SemanticHit]:
-        """Rank chunks by cosine similarity to ``query``.
-
-        The index is brought up to date first (incremental — only
-        new or changed sessions are embedded). An empty query
-        returns []. Raises ModelNotAvailableError when the model
-        cannot be downloaded/loaded.
-        """
+        """Rank chunks by cosine similarity to ``query``."""
         query = (query or "").strip()
         if not query:
             return []
         self.ensure_indexed()
-        query_vec = self._embedder_or_default().embed_one(query)
+        query_vec = np.asarray(
+            self._embedder_or_default().embed_one(query), dtype=np.float32)
+        dim = query_vec.shape[0]
         conn = self._connect()
         rows = conn.execute(
-            "SELECT session_id, chunk_id, start_s, end_s, text, "
-            "embedding FROM chunks").fetchall()
-        hits: list[SemanticHit] = []
-        for session_id, chunk_id, start_s, end_s, text, blob in rows:
-            vector = np.frombuffer(blob, dtype=np.float32)
-            if vector.shape[0] != query_vec.shape[0]:
+            "SELECT rowid, session_id, chunk_id, start_s, end_s, embedding "
+            "FROM chunks").fetchall()
+        if not rows:
+            return []
+        valid_meta: list[tuple[int, str, int, float, float]] = []
+        vectors: list[np.ndarray] = []
+        for rowid, session_id, chunk_id, start_s, end_s, blob in rows:
+            vec = np.frombuffer(blob, dtype=np.float32)
+            if vec.shape[0] != dim:
                 continue  # stale chunk from another embedder — skip
-            score = float(np.dot(vector, query_vec))
-            if score >= threshold:
-                hits.append(SemanticHit(
-                    session_id=session_id, chunk_id=chunk_id,
-                    start_s=start_s, end_s=end_s, text=text,
-                    score=score, match_type="semantic"))
-        hits.sort(key=lambda h: -h.score)
-        return hits[:top_k]
+            valid_meta.append((rowid, session_id, chunk_id, start_s, end_s))
+            vectors.append(vec)
+        if not vectors:
+            return []
+        scores = np.vstack(vectors) @ query_vec
+        passing = np.flatnonzero(scores >= threshold)
+        if passing.size == 0:
+            return []
+        order = passing[np.argsort(-scores[passing])]
+        if top_k and top_k > 0:
+            order = order[:top_k]
+        chosen_rowids = [valid_meta[int(i)][0] for i in order]
+        placeholders = ",".join("?" for _ in chosen_rowids)
+        text_by_rowid = dict(conn.execute(
+            f"SELECT rowid, text FROM chunks WHERE rowid IN ({placeholders})",
+            chosen_rowids).fetchall())
+        hits: list[SemanticHit] = []
+        for idx in order:
+            rowid, session_id, chunk_id, start_s, end_s = valid_meta[int(idx)]
+            hits.append(SemanticHit(
+                session_id=session_id, chunk_id=chunk_id,
+                start_s=start_s, end_s=end_s,
+                text=text_by_rowid.get(rowid, ""),
+                score=float(scores[int(idx)]), match_type="semantic"))
+        return hits
 
     def close(self) -> None:
         """Close the SQLite connection (safe to call repeatedly)."""

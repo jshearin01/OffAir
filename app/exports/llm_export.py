@@ -143,7 +143,20 @@ def export_llm_markdown(segments: list[Segment], path: str | Path, *,
             if item:
                 lines.append(f"- [ ] {item}")
         lines.append("")
-    path.write_text("\n".join(lines), encoding="utf-8")
+    import os
+    import tempfile
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write("\n".join(lines))
+        os.replace(tmp_path, path)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
     logger.info("Wrote LLM Markdown export: %s (%d segments)",
                 path, len(segments))
     return path
@@ -165,11 +178,16 @@ def export_llm_markdown_from_session(session_dir: str | Path, *,
         raise FileNotFoundError(
             f"No {TRANSCRIPT_JSON} in {session_dir} — transcribe the "
             "session first (Phase 2).")
+    raw_payload = json.loads(transcript_path.read_text(encoding="utf-8"))
+    model = raw_payload.get("model") if isinstance(raw_payload, dict) else None
     segments = load_transcript_json(transcript_path)
-    names = load_speaker_names(session_dir)
     try:
-        metadata = load_metadata(session_dir)
-    except FileNotFoundError:
+        names = load_speaker_names(session_dir)
+    except Exception:  # noqa: BLE001 — corrupt speakers.json must not block export
+        names = {}
+    try:
+        metadata = load_metadata(session_dir, backfill=False)
+    except Exception:  # noqa: BLE001
         metadata = {}
     diarization: dict | None = None
     diar_path = session_dir / "diarization.json"
@@ -178,13 +196,6 @@ def export_llm_markdown_from_session(session_dir: str | Path, *,
             diarization = json.loads(diar_path.read_text(encoding="utf-8"))
         except (json.JSONDecodeError, OSError):
             diarization = None
-    # Transcription model, if the transcript payload recorded one.
-    model = None
-    try:
-        payload = json.loads(transcript_path.read_text(encoding="utf-8"))
-        model = payload.get("model")
-    except (json.JSONDecodeError, OSError):
-        model = None
     title = f"Meeting transcript — {metadata.get('session_id', session_dir.name)}"
     return export_llm_markdown(
         segments, session_dir / output_name,

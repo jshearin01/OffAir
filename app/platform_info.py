@@ -260,17 +260,16 @@ def describe_capture_state() -> CaptureStateInfo:
                            "Linux (sounddevice / PortAudio).")
         return info
 
-    # Backend exists — enumerate what it can actually see.
-    info.microphones = list_microphones()
-    info.loopback_devices = list_loopback_devices()
-
     if backend == CAPTURE_BACKEND_WASAPI:
-        if pyaudiowpatch_status() != "pyaudiowpatch available":
+        status = pyaudiowpatch_status()
+        if status != "pyaudiowpatch available":
             info.status = ("Windows capture unavailable — pyaudiowpatch "
                            "not installed")
-            info.detail = pyaudiowpatch_status()
+            info.detail = status
             info.install_hint = INSTALL_PYAUDIOWPATCH_WINDOWS
             return info
+        info.microphones = list_microphones()
+        info.loopback_devices = list_loopback_devices()
         if info.microphones and info.loopback_devices:
             info.ready = True
             info.status = "Ready — microphone + system loopback (WASAPI)"
@@ -283,6 +282,11 @@ def describe_capture_state() -> CaptureStateInfo:
             info.detail = ("No WASAPI loopback device was found, so only "
                            "the microphone can be recorded. System audio "
                            "needs a playback device with loopback support.")
+        elif info.loopback_devices:
+            info.status = "Loopback device found, but no microphone"
+            info.detail = ("A WASAPI loopback device is available, but "
+                           "no microphone was found, so only system audio "
+                           "can be recorded.")
         else:
             info.status = "No audio devices found"
             info.detail = ("WASAPI is available but no microphone or "
@@ -290,6 +294,8 @@ def describe_capture_state() -> CaptureStateInfo:
         return info
 
     # Linux sounddevice backend.
+    info.microphones = list_microphones()
+    info.loopback_devices = list_loopback_devices()
     if info.microphones and info.loopback_devices:
         info.ready = True
         info.status = "Ready — microphone + system monitor (sounddevice)"

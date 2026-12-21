@@ -26,21 +26,30 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 FAILURES: list[str] = []
 
 
+def _emit(msg: str) -> None:
+    if sys.stdout is not None:
+        try:
+            print(msg)
+            return
+        except (AttributeError, OSError, ValueError):
+            pass
+
+
 def check(label: str, fn):
     started = time.monotonic()
     try:
         result = fn()
-        print(f"PASS {label} ({time.monotonic() - started:.1f}s)"
+        _emit(f"PASS {label} ({time.monotonic() - started:.1f}s)"
               + (f" — {result}" if result else ""))
         return result
     except Exception as exc:  # noqa: BLE001
-        print(f"FAIL {label}: {type(exc).__name__}: {exc}")
+        _emit(f"FAIL {label}: {type(exc).__name__}: {exc}")
         FAILURES.append(label)
         return None
 
 
 def main() -> int:
-    print("OffAir frozen self-test")
+    _emit("OffAir frozen self-test")
 
     def _imports():
         import av  # noqa: F401
@@ -72,7 +81,7 @@ def main() -> int:
     if fixture.exists():
         check("whisper tiny download + transcribe", _transcribe)
     else:
-        print(f"SKIP whisper transcribe (no fixture at {fixture})")
+        _emit(f"SKIP whisper transcribe (no fixture at {fixture})")
 
     def _sherpa_models():
         from app.diarization.sherpa import ensure_sherpa_models
@@ -83,9 +92,9 @@ def main() -> int:
     check("sherpa model download", _sherpa_models)
 
     if FAILURES:
-        print(f"RESULT: {len(FAILURES)} FAILURE(S): {', '.join(FAILURES)}")
+        _emit(f"RESULT: {len(FAILURES)} FAILURE(S): {', '.join(FAILURES)}")
         return 1
-    print("RESULT: all self-test steps passed")
+    _emit("RESULT: all self-test steps passed")
     return 0
 
 

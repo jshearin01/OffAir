@@ -267,4 +267,4 @@ def test_ollama_summarize_request_disables_thinking_and_sets_context():
     assert len(bodies) == 1
     assert bodies[0]["model"] == "qwen3.5:9b"
     assert bodies[0]["options"]["num_ctx"] == 16384
-    assert bodies[0]["options"]["think"] is False
+    assert bodies[0]["think"] is False

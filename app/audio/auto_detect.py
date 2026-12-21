@@ -439,13 +439,20 @@ class MeetingWatcher:
             logger.debug("Auto-detect probe error, skipping tick: %s",
                          snapshot.probe_error)
             return
+        pending_cb = None
         with self._lock:
             if self._state == "in_meeting":
-                self._poll_in_meeting(snapshot)
+                pending_cb = self._poll_in_meeting(snapshot)
             else:
-                self._poll_idle(snapshot)
+                pending_cb = self._poll_idle(snapshot)
+        if pending_cb is not None:
+            label, cb = pending_cb
+            try:
+                cb()
+            except Exception:  # noqa: BLE001 — a bad callback is logged
+                logger.exception("%s callback failed", label)
 
-    def _poll_idle(self, snap: SessionSnapshot) -> None:
+    def _poll_idle(self, snap: SessionSnapshot):
         now = self._clock()
         if self._suppressed:
             # Re-arm only once the session is gone/inactive — the
@@ -455,11 +462,11 @@ class MeetingWatcher:
                                               SESSION_STATE_EXPIRED)):
                 self._suppressed = False
                 self._reset_counters()
-            return
+            return None
         if (not snap.process_running
                 or snap.session_state != SESSION_STATE_ACTIVE):
             self._reset_counters()
-            return
+            return None
         # Session is Active — track how long it has been so, and
         # how long its peak has been above the threshold.
         if self._active_since is None:
@@ -469,17 +476,17 @@ class MeetingWatcher:
             if self._sustained_since is None:
                 self._sustained_since = now
             if now - self._sustained_since >= self.sustain_seconds:
-                self._fire_started()
-                return
+                return self._fire_started()
         else:
             self._sustained_since = None
         # Secondary rule: Active for >30 s with the mic claimed is
         # a meeting even with no peak (all-muted, nobody speaking).
         if (snap.mic_claimed and self._active_since is not None
                 and now - self._active_since >= self.active_mic_seconds):
-            self._fire_started()
+            return self._fire_started()
+        return None
 
-    def _poll_in_meeting(self, snap: SessionSnapshot) -> None:
+    def _poll_in_meeting(self, snap: SessionSnapshot):
         """Stop gate (revised Nov 8 2026): silence mid-meeting NEVER
         stops a recording. Stop only on:
 
@@ -497,15 +504,14 @@ class MeetingWatcher:
         """
         now = self._clock()
         if not snap.process_running:
-            self._fire_ended()
-            return
+            return self._fire_ended()
         if snap.session_state in (None, SESSION_STATE_INACTIVE,
                                   SESSION_STATE_EXPIRED):
             if self._inactive_since is None:
                 self._inactive_since = now
             if now - self._inactive_since >= self.inactive_grace_seconds:
-                self._fire_ended()
-            return
+                return self._fire_ended()
+            return None
         # Session is Active again — cancel any pending grace.
         self._inactive_since = None
         peak = snap.peak
@@ -514,10 +520,10 @@ class MeetingWatcher:
             if self._fuse_silent_since is None:
                 self._fuse_silent_since = now
             if now - self._fuse_silent_since >= self.silence_fuse_seconds:
-                self._fire_ended()
-                return
+                return self._fire_ended()
         else:
             self._fuse_silent_since = None
+        return None
 
     # ------------------------------------------------------------ events --
     def take_preroll(self) -> dict:
@@ -536,7 +542,7 @@ class MeetingWatcher:
             pending, self._pending_preroll = self._pending_preroll, {}
         return pending
 
-    def _fire_started(self) -> None:
+    def _fire_started(self):
         self._state = "in_meeting"
         self._reset_counters()
         # Drain the pre-roll buffer now — at the start gate, not
@@ -554,20 +560,16 @@ class MeetingWatcher:
         logger.info("Auto-detect: meeting started (Teams session active "
                     "with sustained audio)")
         if self.on_meeting_started is not None:
-            try:
-                self.on_meeting_started()
-            except Exception:  # noqa: BLE001 — a bad callback is logged
-                logger.exception("on_meeting_started callback failed")
+            return ("on_meeting_started", self.on_meeting_started)
+        return None
 
-    def _fire_ended(self) -> None:
+    def _fire_ended(self):
         self._state = "idle"
         self._reset_counters()
         logger.info("Auto-detect: meeting ended")
         if self.on_meeting_ended is not None:
-            try:
-                self.on_meeting_ended()
-            except Exception:  # noqa: BLE001 — a bad callback is logged
-                logger.exception("on_meeting_ended callback failed")
+            return ("on_meeting_ended", self.on_meeting_ended)
+        return None
 
     def _reset_counters(self) -> None:
         self._sustained_since = None

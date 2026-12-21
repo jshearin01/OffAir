@@ -170,19 +170,20 @@ class BM25Index:
 
     def search(self, query: str, top_k: int = 10) -> list[BM25Hit]:
         """Ranked hits for ``query`` (best first, score > 0)."""
-        phrases = [[stem(t) for t in tokenize(p)]
-                   for p in _PHRASE_RE.findall(query or "")]
-        phrases = [p for p in phrases if len(p) >= 2]
+        raw_phrases = [[stem(t) for t in tokenize(p)]
+                       for p in _PHRASE_RE.findall(query or "")]
+        phrases = [p for p in raw_phrases if len(p) >= 2]
         query_terms = [stem(t) for t in tokenize(
             _PHRASE_RE.sub(" ", query or ""))]
-        for phrase in phrases:
+        for phrase in raw_phrases:
             query_terms.extend(phrase)
+        query_terms = list(dict.fromkeys(query_terms))
         if not query_terms or not self._doc_ids:
             return []
         if not phrases and len(query_terms) >= 2:
             phrases = [query_terms]
         expansions = {term: self._expansions(term)
-                      for term in dict.fromkeys(query_terms)}
+                      for term in query_terms}
         hits: list[BM25Hit] = []
         for idx, counts in enumerate(self._doc_counts):
             doc_len = len(self._doc_tokens[idx]) or 1
@@ -215,9 +216,15 @@ class BM25Index:
 
 
 def _contains_phrase(tokens: list[str], phrase: list[str]) -> bool:
+    if not phrase:
+        return False
     width = len(phrase)
-    return any(tokens[i:i + width] == phrase
-               for i in range(len(tokens) - width + 1))
+    first = phrase[0]
+    limit = len(tokens) - width + 1
+    for i in range(limit):
+        if tokens[i] == first and tokens[i:i + width] == phrase:
+            return True
+    return False
 
 
 __all__ = ["BM25_B", "BM25_K1", "BM25Hit", "BM25Index", "stem", "tokenize"]

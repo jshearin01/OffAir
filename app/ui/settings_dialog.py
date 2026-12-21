@@ -152,12 +152,14 @@ class SettingsDialog(QDialog if QT_AVAILABLE else object):  # type: ignore[misc]
 
         title = QLabel("Settings")
         title.setObjectName("pageTitle")
+        self.title_label = title
         layout.addWidget(title)
         subtitle = QLabel(
             "Changes are saved when you confirm them — OK in the "
             "dialog, Save settings in the Settings view. Your "
             "Hugging Face token is never stored here.")
         subtitle.setObjectName("hint")
+        self.subtitle_label = subtitle
         subtitle.setWordWrap(True)
         layout.addWidget(subtitle)
 
@@ -308,7 +310,7 @@ class SettingsDialog(QDialog if QT_AVAILABLE else object):  # type: ignore[misc]
         transcription.addWidget(self.pause_chunking_check)
 
         # --- Speakers & speaker labelling ---
-        speakers_group, speakers = _section("Speakers & speaker labelling")
+        speakers_group, speakers = _section("Speakers && speaker labelling")
         layout.addWidget(speakers_group)
         # Speaker-labelling mode — from the DIARIZATION_MODES registry
         # (simple / full / sherpa), never hard-coded.
@@ -456,7 +458,7 @@ class SettingsDialog(QDialog if QT_AVAILABLE else object):  # type: ignore[misc]
                else f"Not available here: {outlook_reason}")))
 
         # --- Storage & search ---
-        storage_group, storage = _section("Storage & search")
+        storage_group, storage = _section("Storage && search")
         layout.addWidget(storage_group)
         # Audio retention (Nov 8 2026): auto-delete old recording
         # audio; transcripts are always kept. Recordings are WAVs
@@ -643,17 +645,15 @@ class SettingsDialog(QDialog if QT_AVAILABLE else object):  # type: ignore[misc]
 
     def config_from_dialog(self) -> AppConfig:
         """Build an AppConfig from the dialog fields (validates)."""
+        from dataclasses import replace
+
         sherpa_dir_text = self.sherpa_model_dir_edit.text().strip()
-        cfg = AppConfig(
+        return replace(
+            self._config,
             output_root=Path(self.output_edit.text().strip()
                              or str(self._config.output_root)),
             whisper_model=self.model_combo.currentData()
             or self._config.effective_whisper_model,
-            # Untouched save: the incoming flag (False unless the
-            # user explicitly picked before) — the combo already
-            # shows the effective model, so saving writes it with
-            # explicit False and completes a pre-flag migration.
-            # Touched save: the picked model, explicit True.
             whisper_model_explicit=(
                 self._model_explicit or self._model_touched),
             use_gpu=self.use_gpu_check.isChecked(),
@@ -671,14 +671,7 @@ class SettingsDialog(QDialog if QT_AVAILABLE else object):  # type: ignore[misc]
             nearlive_chunk_seconds=float(self.chunk_spin.value()),
             nearlive_pause_chunking=(
                 self.pause_chunking_check.isChecked()),
-            # Theme is edited in the Settings view's Appearance
-            # section (the "Dark mode" checkbox), not by this
-            # dialog — preserve the incoming value (a plain dialog
-            # save must never reset it to the default). Same
-            # pattern as the tinyfix fields below.
-            theme=self._config.theme,
             search_mode=self.search_combo.currentData() or "hybrid",
-            semantic_model_dir=self._config.semantic_model_dir,
             ollama_enabled=self.llm_check.isChecked(),
             ollama_model=self.ollama_model_edit.text().strip()
             or self._config.ollama_model,
@@ -693,20 +686,7 @@ class SettingsDialog(QDialog if QT_AVAILABLE else object):  # type: ignore[misc]
             outlook_link_enabled=self.outlook_link_check.isChecked(),
             audio_retention_hours=_retention_hours(
                 self.retention_combo.currentData()),
-            # tinyfix is edited in the Settings view's advanced
-            # section, not by this dialog — preserve the incoming
-            # values (a plain dialog save must never reset them
-            # to the dataclass defaults).
-            tinyfix_enabled=self._config.tinyfix_enabled,
-            tinyfix_mode=self._config.tinyfix_mode,
-            tinyfix_enabled_explicit=(
-                self._config.tinyfix_enabled_explicit),
-            # vad_enabled is config-only for now (settings.json,
-            # no checkbox) — preserve the incoming value so a
-            # plain dialog save never resets it to the default.
-            vad_enabled=self._config.vad_enabled,
         )
-        return cfg
 
     def apply_and_save(self) -> AppConfig:
         """Validate the dialog, persist the settings, return the config.

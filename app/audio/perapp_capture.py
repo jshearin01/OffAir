@@ -826,10 +826,20 @@ class _ComProcessLoopbackStream:
             mix_ptr = self._client.GetMixFormat()
             try:
                 fmt = mix_ptr.contents
+                format_tag = int(fmt.wFormatTag)
+                # Windows 10/11 WASAPI GetMixFormat() almost always returns
+                # WAVE_FORMAT_EXTENSIBLE (0xFFFE) with the actual PCM (1) or
+                # IEEE float (3) subtype stored in the SubFormat GUID's Data1
+                # (24 bytes past the WAVEFORMATEX header).
+                if format_tag == 0xFFFE and int(fmt.cbSize) >= 22:
+                    raw_ext = ctypes.string_at(mix_ptr, 40)
+                    sub_tag = int.from_bytes(raw_ext[24:26], "little")
+                    if sub_tag in (WAVE_FORMAT_PCM, WAVE_FORMAT_IEEE_FLOAT):
+                        format_tag = sub_tag
                 self._mix_format = {
                     "rate": fmt.nSamplesPerSec,
                     "channels": fmt.nChannels,
-                    "format_tag": fmt.wFormatTag,
+                    "format_tag": format_tag,
                     "bits": fmt.wBitsPerSample,
                 }
                 self._block_align = fmt.nBlockAlign
@@ -984,6 +994,12 @@ class ProcessLoopbackCapture(WASAPICapture):
                 "running app) and try again.")
 
     def start(self) -> None:
+        from app.audio.capture import CaptureState
+        with self._lock:
+            if self.state == CaptureState.RECORDING:
+                raise RuntimeError(f"{self.kind} capture is already recording")
+            if self.state == CaptureState.PAUSED:
+                raise RuntimeError(f"{self.kind} capture is paused — call resume()")
         if self.chunk_source is None:
             self._require_hardware()
             factory = self._stream_factory or _ComProcessLoopbackStream
@@ -1044,7 +1060,13 @@ class ProcessLoopbackCapture(WASAPICapture):
         if self._stream is None:
             raise PerAppCaptureError(
                 "Per-app stream was not started (start() must run first).")
-        while not self._stop_event.is_set():
-            chunk = self._stream.read_chunk(timeout=0.1)
-            if chunk:
-                self._handle_chunk(chunk)
+        try:
+            while not self._stop_event.is_set():
+                stream = self._stream
+                if stream is None:
+                    break
+                chunk = stream.read_chunk(timeout=0.1)
+                if chunk:
+                    self._handle_chunk(chunk)
+        finally:
+            self._close_stream()

@@ -153,14 +153,26 @@ class SessionSummary:
                 f" — {self.source_label}")
 
 
-def summarize_session(session_dir: str | Path) -> SessionSummary:
-    """Build a SessionSummary for one session folder."""
+def summarize_session(session_dir: str | Path, *,
+                      backfill: bool = False) -> SessionSummary:
+    """Build a SessionSummary for one session folder.
+
+    Corrupt ``metadata.json`` or ``speakers.json`` degrades gracefully
+    so a single damaged session never breaks the Library or MCP.
+    ``backfill=False`` by default so read-only listings never mutate
+    legacy metadata files on disk.
+    """
     session_dir = Path(session_dir)
     try:
-        metadata = load_metadata(session_dir)
-    except FileNotFoundError:
+        metadata = load_metadata(session_dir, backfill=backfill)
+    except Exception:  # noqa: BLE001 — corrupt or missing metadata
         metadata = {}
-    names = load_speaker_names(session_dir)
+    try:
+        names = load_speaker_names(session_dir)
+    except Exception:  # noqa: BLE001 — corrupt speakers.json
+        logger.warning("Could not read speakers.json in %s",
+                       session_dir, exc_info=True)
+        names = {}
     speakers: list[str] = []
     transcript_path = session_dir / TRANSCRIPT_JSON
     if transcript_path.exists():
@@ -179,6 +191,12 @@ def summarize_session(session_dir: str | Path) -> SessionSummary:
     for display in names.values():
         if display not in speakers:
             speakers.append(display)
+    # Derive source even for legacy sessions without writing back.
+    raw_source = normalize_source(metadata.get("source"))
+    if raw_source is None:
+        from app.storage.source import backfill_source
+        derived = backfill_source(metadata)
+        raw_source = (derived["source"] if derived else SOURCE_OTHER)
     return SessionSummary(
         session_id=metadata.get("session_id", session_dir.name),
         path=session_dir,
@@ -187,8 +205,7 @@ def summarize_session(session_dir: str | Path) -> SessionSummary:
         app_name=metadata.get("app_name"),
         mode=metadata.get("mode"),
         status=metadata.get("status"),
-        source=(normalize_source(metadata.get("source"))
-                or SOURCE_OTHER),
+        source=raw_source or SOURCE_OTHER,
         source_detail=metadata.get("source_detail") or "",
         speakers=speakers,
         has_transcript=transcript_path.exists(),
@@ -319,10 +336,22 @@ def list_session_summaries(output_root: str | Path,
 def list_sources(output_root: str | Path) -> list[str]:
     """Recording sources present in the library, in enum order.
 
-    Drives the Recording Browser's source filter dropdown: only
-    sources that actually occur are offered (plus "All").
+    Reads only ``metadata.json`` (never parses transcripts) so
+    refreshing the source filter dropdown stays fast on large archives.
     """
-    present = {s.source for s in list_session_summaries(output_root)}
+    from app.storage.source import backfill_source
+
+    present: set[str] = set()
+    for session_dir in list_sessions(output_root):
+        try:
+            meta = load_metadata(session_dir, backfill=False)
+        except Exception:  # noqa: BLE001
+            meta = {}
+        src = normalize_source(meta.get("source"))
+        if src is None:
+            derived = backfill_source(meta)
+            src = derived["source"] if derived else SOURCE_OTHER
+        present.add(src or SOURCE_OTHER)
     return [value for value in SOURCES if value in present]
 
 
@@ -391,37 +420,7 @@ def search_sessions(output_root: str | Path,
                     source: str | None = None,
                     speaker: str | None = None,
                     ) -> list[SessionSummary]:
-    """Sessions matching ``query``.
-
-    ``source`` narrows the matches to one recording source (see
-    :mod:`app.storage.source`); None returns every source. The
-    filter applies in every mode, including the empty-query
-    "return everything" path. ``speaker`` narrows to sessions
-    where that speaker spoke (display name after renames, see
-    :func:`_filter_by_speaker`); None returns everyone, in every
-    mode. Text / empty-query results are pinned-first, then
-    newest; semantic and hybrid results keep relevance order
-    (the pinned sort is the library list's order, not a
-    relevance signal).
-
-    ``mode="hybrid"`` (default since Nov 8 2026) merges exact and
-    meaning matches — exact matches boosted first, semantic matches
-    after. ``mode="text"`` is the Phase 5 behaviour, unchanged:
-    case-insensitive substring over transcript text, speaker
-    names, session id, display name and app name. ``mode="semantic"`` ranks
-    sessions by their best chunk's cosine similarity to the
-    query (see :mod:`app.storage.semantic_search`).
-    Hybrid is best-effort: when the MiniLM model cannot be fetched
-    (not installed, offline, first-use download failed) it falls
-    back to the BM25 lexical tier (:func:`bm25_search_sessions`)
-    instead of raising, so the default search path never breaks.
-    ``mode="semantic"`` still raises
-    ``ModelNotAvailableError`` in that case — the caller asked
-    for meaning matches explicitly. An empty / blank query returns
-    every session, newest first, in every mode. ``index`` is
-    injectable for tests; pass None to build one for
-    ``output_root``.
-    """
+    """Sessions matching ``query``."""
     if mode not in SEARCH_MODES:
         raise ValueError(
             f"unknown search mode {mode!r}; expected one of "
@@ -432,17 +431,14 @@ def search_sessions(output_root: str | Path,
             _filter_by_source(
                 _search_sessions_text(output_root, query), source),
             speaker)
+    # When filtering by source/speaker, fetch a wider candidate pool so
+    # top-K chunk truncation doesn't drop matching filtered sessions.
+    candidate_k = max(top_k * 5, 50) if (source or speaker) else max(top_k * 3, top_k)
     if mode == "hybrid":
         try:
             hits = hybrid_search(output_root, query, index=index,
-                                 top_k=top_k, threshold=threshold)
+                                 top_k=candidate_k, threshold=threshold)
         except ModelNotAvailableError:
-            # No embedding model (onnxruntime missing, offline,
-            # download failed): degrade to the substring search
-            # that always works. Hybrid is the default mode, so
-            # raising here would break the Recording Browser on
-            # any machine without the model — the UI layer tells
-            # the user the semantic part is unavailable.
             logger.info("hybrid search: MiniLM unavailable, "
                         "falling back to BM25 lexical search")
             return _filter_by_speaker(
@@ -451,17 +447,22 @@ def search_sessions(output_root: str | Path,
                 speaker)
     else:
         hits = _semantic_hits_to_sessions(output_root, query,
-                                          index=index, top_k=top_k,
+                                          index=index, top_k=candidate_k,
                                           threshold=threshold)
     summaries = {s.session_id: s
                  for s in list_session_summaries(output_root)}
     ordered: list[SessionSummary] = []
+    seen_ids: set[str] = set()
     for hit in hits:
+        if hit.session_id in seen_ids:
+            continue
         summary = summaries.get(hit.session_id)
-        if summary is not None and summary not in ordered:
+        if summary is not None:
+            seen_ids.add(hit.session_id)
             ordered.append(summary)
-    return _filter_by_speaker(
+    filtered = _filter_by_speaker(
         _filter_by_source(ordered, source), speaker)
+    return filtered[:top_k] if top_k and top_k > 0 else filtered
 
 
 def _semantic_hits_to_sessions(output_root: str | Path, query: str,
@@ -470,9 +471,14 @@ def _semantic_hits_to_sessions(output_root: str | Path, query: str,
                                threshold: float = SEMANTIC_DEFAULT_THRESHOLD
                                ) -> list[SemanticHit]:
     """Semantic chunk hits for a query (index built on demand)."""
+    owned = index is None
     search_index = index or SemanticSearchIndex(output_root)
-    return search_index.semantic_search(query, top_k=top_k,
-                                        threshold=threshold)
+    try:
+        return search_index.semantic_search(query, top_k=top_k,
+                                            threshold=threshold)
+    finally:
+        if owned:
+            search_index.close()
 
 
 def hybrid_search(output_root: str | Path, query: str, *,
@@ -480,73 +486,74 @@ def hybrid_search(output_root: str | Path, query: str, *,
                   top_k: int = SEMANTIC_DEFAULT_TOP_K,
                   threshold: float = SEMANTIC_DEFAULT_THRESHOLD
                   ) -> list[SemanticHit]:
-    """Merge substring hits with semantic hits, de-duplicated.
-
-    Exact (substring) matches are boosted by
-    ``HYBRID_TEXT_BOOST`` so they rank first; a chunk that
-    matches both ways is returned once, as ``match_type="both"``.
-    Sessions that matched by substring but had no semantic hit
-    contribute their first chunk containing the query
-    (``match_type="text"``); if the session has no indexed chunk
-    at all, its transcript snippet is returned as a text hit.
-    Raises ModelNotAvailableError when the embedding model
-    cannot be fetched — callers that want an offline fallback
-    should catch it and use the text mode instead.
-    """
+    """Merge substring hits with semantic hits, de-duplicated."""
     query = (query or "").strip()
     if not query:
         return []
+    owned = index is None
     search_index = index or SemanticSearchIndex(output_root)
-    sem_hits = search_index.semantic_search(query, top_k=top_k,
-                                            threshold=threshold)
-    text_ids = {s.session_id for s in
-                _search_sessions_text(output_root, query)}
-    merged: dict[tuple[str, int], SemanticHit] = {}
-    for hit in sem_hits:
-        if hit.session_id in text_ids:
-            hit = SemanticHit(
-                session_id=hit.session_id, chunk_id=hit.chunk_id,
-                start_s=hit.start_s, end_s=hit.end_s, text=hit.text,
-                score=hit.score + HYBRID_TEXT_BOOST,
-                match_type="both")
-        merged[(hit.session_id, hit.chunk_id)] = hit
-    for session_id in text_ids:
-        if any(h.session_id == session_id for h in merged.values()):
-            continue
-        chunk = search_index.find_text_chunk(session_id, query)
-        if chunk is not None:
-            merged[(session_id, chunk.chunk_id)] = chunk
-            continue
-        summary = next(
-            (s for s in list_session_summaries(output_root)
-             if s.session_id == session_id), None)
-        if summary is None:
-            continue
-        text = session_transcript_text(summary.path)
-        snippet = _snippet_around(text, query)
-        merged[(session_id, -1)] = SemanticHit(
-            session_id=session_id, chunk_id=-1, start_s=0.0,
-            end_s=0.0, text=snippet, score=HYBRID_TEXT_BOOST,
-            match_type="text")
-    hits = sorted(merged.values(), key=lambda h: -h.score)
-    return hits[:top_k]
+    try:
+        sem_hits = search_index.semantic_search(query, top_k=top_k,
+                                                threshold=threshold)
+        text_matches = _search_sessions_text(output_root, query)
+        text_by_id = {s.session_id: s for s in text_matches}
+        merged: dict[tuple[str, int], SemanticHit] = {}
+        seen_sessions: set[str] = set()
+        for hit in sem_hits:
+            if hit.session_id in text_by_id:
+                hit = SemanticHit(
+                    session_id=hit.session_id, chunk_id=hit.chunk_id,
+                    start_s=hit.start_s, end_s=hit.end_s, text=hit.text,
+                    score=hit.score + HYBRID_TEXT_BOOST,
+                    match_type="both")
+            merged[(hit.session_id, hit.chunk_id)] = hit
+            seen_sessions.add(hit.session_id)
+        for session_id, summary in text_by_id.items():
+            if session_id in seen_sessions:
+                continue
+            chunk = search_index.find_text_chunk(session_id, query)
+            if chunk is not None:
+                merged[(session_id, chunk.chunk_id)] = chunk
+                continue
+            text = session_transcript_text(summary.path)
+            snippet = _snippet_around(text, query)
+            merged[(session_id, -1)] = SemanticHit(
+                session_id=session_id, chunk_id=-1, start_s=0.0,
+                end_s=0.0, text=snippet, score=HYBRID_TEXT_BOOST,
+                match_type="text")
+        hits = sorted(merged.values(), key=lambda h: -h.score)
+        return hits[:top_k] if top_k and top_k > 0 else hits
+    finally:
+        if owned:
+            search_index.close()
+
+
+def _text_matches_in(summaries: list[SessionSummary],
+                     texts: dict[str, str], query: str) -> list[SessionSummary]:
+    """Substring search over already-loaded summaries and transcript texts."""
+    needle = (query or "").strip().lower()
+    if not needle:
+        return list(summaries)
+    hits: list[SessionSummary] = []
+    for summary in summaries:
+        haystacks = (
+            summary.session_id,
+            summary.display_name,
+            summary.app_name or "",
+            " ".join(summary.speakers),
+            texts.get(summary.session_id, ""),
+        )
+        if any(needle in (h or "").lower() for h in haystacks):
+            hits.append(summary)
+    return hits
 
 
 def bm25_search(output_root: str | Path, query: str, *,
                 top_k: int = SEMANTIC_DEFAULT_TOP_K,
-                dictionary=None) -> list[SemanticHit]:
-    """BM25 lexical hits — the no-model fallback tier.
-
-    Ranks sessions by stemmed BM25 over transcript text (plus
-    speaker names, display name and app name), with phrase
-    matching and fuzzy aliases seeded from the names dictionary
-    (``dictionary`` injectable for tests; loaded from
-    ``~/.offair/names_dictionary.json`` by default). Sessions
-    that only match as a plain substring (session id, partial
-    word) are appended as ``match_type="text"`` hits so fallback
-    recall is never worse than the old text search. BM25 hits
-    carry ``match_type="bm25"`` and their BM25 score.
-    """
+                dictionary=None,
+                summaries: list[SessionSummary] | None = None
+                ) -> list[SemanticHit]:
+    """BM25 lexical hits — the no-model fallback tier."""
     query = (query or "").strip()
     if not query:
         return []
@@ -558,7 +565,8 @@ def bm25_search(output_root: str | Path, query: str, *,
     for wrong, right in dictionary.corrections.items():
         aliases.setdefault(wrong, []).append(right)
         aliases.setdefault(right, []).append(wrong)
-    summaries = list_session_summaries(output_root)
+    if summaries is None:
+        summaries = list_session_summaries(output_root)
     documents = []
     texts: dict[str, str] = {}
     for summary in summaries:
@@ -572,29 +580,35 @@ def bm25_search(output_root: str | Path, query: str, *,
                       aliases=aliases)
     hits = [SemanticHit(session_id=hit.doc_id, chunk_id=-1,
                         start_s=0.0, end_s=0.0,
-                        text=_snippet_around(texts[hit.doc_id], query),
+                        text=_snippet_around(texts.get(hit.doc_id, ""), query),
                         score=hit.score, match_type="bm25")
             for hit in index.search(query, top_k=top_k)]
     seen = {hit.session_id for hit in hits}
-    for summary in _search_sessions_text(output_root, query):
+    for summary in _text_matches_in(summaries, texts, query):
         if summary.session_id not in seen:
             hits.append(SemanticHit(
                 session_id=summary.session_id, chunk_id=-1,
                 start_s=0.0, end_s=0.0,
-                text=_snippet_around(texts[summary.session_id], query),
+                text=_snippet_around(texts.get(summary.session_id, ""), query),
                 score=0.0, match_type="text"))
-    return hits
+            seen.add(summary.session_id)
+    return hits[:top_k] if top_k and top_k > 0 else hits
 
 
 def bm25_search_sessions(output_root: str | Path,
                          query: str) -> list[SessionSummary]:
     """Sessions matching ``query`` in BM25 relevance order."""
-    summaries = {s.session_id: s
-                 for s in list_session_summaries(output_root)}
+    all_summaries = list_session_summaries(output_root)
+    by_id = {s.session_id: s for s in all_summaries}
     ordered: list[SessionSummary] = []
-    for hit in bm25_search(output_root, query, top_k=0):
-        summary = summaries.get(hit.session_id)
-        if summary is not None and summary not in ordered:
+    seen_ids: set[str] = set()
+    for hit in bm25_search(output_root, query, top_k=0,
+                           summaries=all_summaries):
+        if hit.session_id in seen_ids:
+            continue
+        summary = by_id.get(hit.session_id)
+        if summary is not None:
+            seen_ids.add(hit.session_id)
             ordered.append(summary)
     return ordered
 

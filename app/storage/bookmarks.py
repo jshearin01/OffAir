@@ -63,7 +63,7 @@ def _stored_entries(session_dir: str | Path) -> list[dict]:
     rather than breaking the list — a hand-edited metadata file
     must not hide the good bookmarks.
     """
-    metadata = load_metadata(session_dir)
+    metadata = load_metadata(session_dir, backfill=False)
     raw = metadata.get(BOOKMARKS_KEY, [])
     if not isinstance(raw, list):
         return []
@@ -107,6 +107,26 @@ def add_bookmark(session_dir: str | Path, t: float,
     return dict(entry)
 
 
+def delete_bookmark(session_dir: str | Path, t: float,
+                    created: str = "") -> bool:
+    """Remove the first matching bookmark from metadata.json.
+
+    Returns True if a bookmark was removed, False otherwise.
+    """
+    entries = _stored_entries(session_dir)
+    removed = False
+    kept: list[dict] = []
+    for entry in entries:
+        if (not removed and abs(entry["t"] - float(t)) < 1e-6
+                and (not created or entry["created"] == created)):
+            removed = True
+            continue
+        kept.append(entry)
+    if removed:
+        update_metadata(session_dir, **{BOOKMARKS_KEY: kept})
+    return removed
+
+
 def list_bookmarks(session_dir: str | Path) -> list[Bookmark]:
     """Bookmarks for a session, earliest first.
 
@@ -125,6 +145,7 @@ __all__ = [
     "BOOKMARKS_KEY",
     "Bookmark",
     "add_bookmark",
+    "delete_bookmark",
     "has_playable_audio",
     "list_bookmarks",
 ]

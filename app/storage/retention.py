@@ -157,7 +157,7 @@ def _prunable_files(session_dir: Path, cutoff: float,
     if session_dir.resolve() in excluded:
         return []
     try:
-        metadata = load_metadata(session_dir)
+        metadata = load_metadata(session_dir, backfill=False)
     except Exception:  # noqa: BLE001 — unreadable metadata: skip
         logger.debug("Skipping %s: metadata unreadable", session_dir)
         return []

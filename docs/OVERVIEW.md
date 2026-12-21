@@ -48,25 +48,27 @@ this page again any time in Help → Getting started.
 
 On the People view, select a speaker and press **Open person
 page**. The page lists every meeting that speaker took part in
-(with how many utterances they had in each — clicking a meeting
-loads it), everything they said (click an utterance to hear that
-moment), and their enrolled voice sample, with a Play button. The
-**Rename** button fills in the rename panel on the Session view,
-exactly as renaming from the list does. There is no commitments
-section: OffAir does not track commitments.
+(with titles and how many utterances they had in each — clicking a
+meeting loads it), everything they said (click an utterance to hear
+that moment), and their enrolled voice sample, with a Play button.
+The **Rename** button fills in and scrolls to the rename panel on
+the Session view when a session is open, or opens a direct rename
+dialog when no session is loaded. There is no commitments section:
+OffAir does not track commitments.
 
-## Bookmarks
+## Bookmarks & playback
 
 While recording, press **Bookmark** (on its own row below the
-transport buttons, or Ctrl+B) to mark the current moment. On the Session view the
-bookmark list sits under the waveform: click a bookmark to hear
-that moment, and **Add bookmark at current moment** marks the
-moment now playing, the selected segment's start, or the start of
-the session when nothing is playing (a label prompt is offered
-there — none while recording, so the moment is never lost to
-typing). A bookmark whose audio was deleted by the retention rule
-renders disabled, with "audio deleted" in plain words. Bookmarks
-are saved with the recording.
+transport buttons, or Ctrl+B) to mark the current moment. On the
+Session view the bookmark list sits under the waveform: click a
+bookmark to hear that moment, press **Stop playback** next to **Copy
+transcript** to stop audio early, **Add bookmark at current moment**
+to mark the moment now playing (a label prompt is offered there —
+none while recording, so the moment is never lost to typing), or
+**Delete bookmark** to remove a selected bookmark. A bookmark whose
+audio was deleted by the retention rule renders disabled, with
+"audio deleted" in plain words. Bookmarks are saved with the
+recording.
 
 ## Dictation
 

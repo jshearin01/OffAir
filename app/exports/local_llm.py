@@ -58,9 +58,11 @@ class OllamaNotAvailableError(LocalLLMError):
 
 
 def _require_localhost(url: str) -> str:
-    """Reject any URL that is not localhost. Returns the URL unchanged."""
-    host = (urllib.parse.urlparse(url).hostname or "").lower()
-    if host not in ("localhost", "127.0.0.1", "::1"):
+    """Reject any URL that is not HTTP(S) on localhost. Returns the URL unchanged."""
+    parsed = urllib.parse.urlparse(url)
+    scheme = (parsed.scheme or "").lower()
+    host = (parsed.hostname or "").lower()
+    if scheme not in ("http", "https") or host not in ("localhost", "127.0.0.1", "::1"):
         raise ValueError(
             f"OffAir only talks to a local LLM on localhost, got "
             f"{url!r} — cloud LLMs are never used.")
@@ -136,9 +138,9 @@ class OllamaClient:
             raise ValueError("Cannot summarise an empty transcript")
         if not self.is_available():
             raise OllamaNotAvailableError(
-                "Ollama is not running on localhost:11434. Start it "
+                f"Ollama is not running at {self.base_url}. Start it "
                 "(install from https://ollama.com, then `ollama serve`, "
-                "and `ollama pull qwen3.5:9b`), or leave local-LLM "
+                f"and `ollama pull {self.model}`), or leave local-LLM "
                 "summaries off and paste the Markdown export into an "
                 "LLM yourself.")
         prompt = (prompt_template or _SUMMARY_PROMPT).format(
@@ -148,13 +150,17 @@ class OllamaClient:
         # tokens — without this the tail of a long meeting is
         # silently truncated. 16384 costs ~512 MB of KV cache at
         # 9B, and fits the default model's 256K window easily.
-        # think False: Qwen3.5 reasons ("thinks") by default, which
-        # on CPU means minutes of invisible thinking tokens before
-        # any summary appears — summarization needs the answer,
-        # not the chain of thought.
+        # think False (top-level field in Ollama /api/generate):
+        # Qwen3.5 reasons ("thinks") by default, which on CPU means
+        # minutes of invisible thinking tokens before any summary
+        # appears — summarization needs the answer, not the chain of
+        # thought.
         body = json.dumps({
-            "model": self.model, "prompt": prompt, "stream": False,
-            "options": {"num_ctx": 16384, "think": False},
+            "model": self.model,
+            "prompt": prompt,
+            "stream": False,
+            "think": False,
+            "options": {"num_ctx": 16384},
         }).encode("utf-8")
         request = urllib.request.Request(
             f"{self.base_url}/api/generate", data=body, method="POST",

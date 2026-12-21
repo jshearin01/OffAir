@@ -95,7 +95,7 @@ TOOL_DESCRIPTIONS: tuple[tuple[str, str], ...] = (
      "when it is running — otherwise it returns the matching "
      "excerpts and says so."),
     ("schedule_recording",
-     "SCHEDULES a recording (the one write tool): a future time, "
+     "SCHEDULES a recording (writes to the schedule store): a future time, "
      "an app, and optional meeting details. It starts "
      "automatically while OffAir is running."),
     ("list_schedules",
@@ -520,15 +520,24 @@ class McpSetupWidget(QWidget if QT_AVAILABLE else object):  # type: ignore[misc]
     def _copy(self, text: str, button: "QPushButton") -> None:
         """Copy ``text`` to the clipboard; confirm on the button."""
         clipboard = QApplication.clipboard()
-        clipboard.setText(text)
-        button.setText("Copied!")
-        QTimer.singleShot(1500, lambda: button.setText(
+        if clipboard is not None:
+            clipboard.setText(text)
+        original = (
             "Copy" if button is self.copy_command_btn
             else ("Copy Claude Code config"
                   if button is self.copy_code_btn
                   else ("Copy Codex config"
                         if button is self.copy_codex_btn
-                        else "Copy Claude Desktop config"))))
+                        else "Copy Claude Desktop config")))
+        button.setText("Copied!")
+
+        def _restore() -> None:
+            try:
+                button.setText(original)
+            except RuntimeError:
+                pass
+
+        QTimer.singleShot(1500, _restore)
 
 
 __all__ = [

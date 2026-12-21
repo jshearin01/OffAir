@@ -465,9 +465,12 @@ class TranscriptionEngine:
         # timestamps get the region offset added back.
         passes: list[tuple[object, float]] = [(str(audio_path), 0.0)]
         if self.vad_enabled if use_vad is None else use_vad:
-            gated = self._vad_passes(audio_path)
+            gated = self._vad_passes(audio_path, is_cancelled=is_cancelled)
             if gated is not None:
                 passes = gated
+            if is_cancelled is not None and is_cancelled():
+                cancelled = True
+                passes = []
         for pass_index, (audio_input, offset) in enumerate(passes):
             if cancelled:
                 break
@@ -509,7 +512,7 @@ class TranscriptionEngine:
                     " — cancelled" if cancelled else "")
         return result
 
-    def _vad_passes(self, audio_path: Path):
+    def _vad_passes(self, audio_path: Path, *, is_cancelled=None):
         """Speech-region passes for the VAD gate, or ``None``.
 
         ``None`` means fall back to the whole-file pass
@@ -529,7 +532,11 @@ class TranscriptionEngine:
             return None
         detector = self._vad_detector or vad.speech_regions
         try:
-            regions = detector(audio_path, samples)
+            if self._vad_detector is None:
+                regions = vad.speech_regions(
+                    audio_path, samples, is_cancelled=is_cancelled)
+            else:
+                regions = detector(audio_path, samples)
         except Exception as exc:  # noqa: BLE001 — gate never breaks a run
             logger.warning("VAD gate failed (%s); transcribing "
                            "the whole file.", exc)

@@ -31,6 +31,23 @@ SEGMENTS = [
 ]
 
 
+import wave
+
+
+def _write_audio_fixture(dest: Path) -> None:
+    if FIXTURE_WAV.exists():
+        shutil.copyfile(FIXTURE_WAV, dest)
+        return
+    sr = 16000
+    duration_s = 40
+    samples = np.zeros(sr * duration_s, dtype=np.int16)
+    with wave.open(str(dest), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(samples.tobytes())
+
+
 def _make_session(root: Path, name: str, *,
                   segments: list[dict] | None = SEGMENTS,
                   with_audio: bool = True) -> Path:
@@ -40,7 +57,7 @@ def _make_session(root: Path, name: str, *,
         (session / "transcript.json").write_text(
             json.dumps({"segments": segments}), encoding="utf-8")
     if with_audio:
-        shutil.copyfile(FIXTURE_WAV, session / "combined.wav")
+        _write_audio_fixture(session / "combined.wav")
     return session
 
 
@@ -76,7 +93,7 @@ def test_sample_window_none_without_audio(tmp_path):
 def test_sample_window_prefers_mic_for_you(tmp_path):
     session = _make_session(tmp_path, "s1", segments=[
         {"start": 0.0, "end": 4.0, "speaker": "You", "text": "hi"}])
-    shutil.copyfile(FIXTURE_WAV, session / "mic.wav")
+    _write_audio_fixture(session / "mic.wav")
     audio, start, end = sample_window_for_label(session, "You")
     assert audio == session / "mic.wav"
     assert (start, end) == (0.0, 4.0)

@@ -37,10 +37,14 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import threading
 import urllib.request
+import uuid
 from pathlib import Path
 
 logger = logging.getLogger("offair.transcription.vad")
+_VAD_SESSION_LOCK = threading.Lock()
+_VAD_SESSION_CACHE: dict[str, object] = {}
 
 #: Upstream commit the pinned artifact was taken from
 #: (snakers4/silero-vad master, verified 2026-12-06).
@@ -138,7 +142,7 @@ def ensure_model() -> Path:
     except Exception:  # noqa: BLE001 — no certifi: default context;
         # the hash check below is what actually trusts the file.
         context = None
-    tmp = path.with_suffix(".onnx.part")
+    tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.part")
     try:
         logger.info("Downloading Silero VAD model (~2.2 MB, "
                     "first use only) …")
@@ -160,6 +164,27 @@ def ensure_model() -> Path:
             "Silero VAD model failed its size/hash check")
     tmp.replace(path)
     return path
+
+
+def _get_cached_session():
+    path_str = str(ensure_model())
+    with _VAD_SESSION_LOCK:
+        cached = _VAD_SESSION_CACHE.get(path_str)
+        if cached is not None:
+            return cached
+        try:
+            import onnxruntime as ort
+        except ImportError as exc:
+            raise VadUnavailableError(
+                "onnxruntime is not installed") from exc
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = 1
+        options.inter_op_num_threads = 1
+        session = ort.InferenceSession(
+            path_str, sess_options=options,
+            providers=["CPUExecutionProvider"])
+        _VAD_SESSION_CACHE[path_str] = session
+        return session
 
 
 def decode_16k_mono(audio_path: str | Path):
@@ -188,7 +213,8 @@ def is_digital_silence(samples) -> bool:
     return samples.size == 0 or not bool(np.any(samples))
 
 
-def speech_probabilities(samples, session=None) -> list[float]:
+def speech_probabilities(samples, session=None, *,
+                         is_cancelled=None) -> list[float]:
     """Per-window (32 ms) speech probabilities for 16 kHz samples.
 
     ``session`` is an injectable onnxruntime session (tests);
@@ -199,28 +225,20 @@ def speech_probabilities(samples, session=None) -> list[float]:
     import numpy as np
 
     if session is None:
-        try:
-            import onnxruntime as ort
-        except ImportError as exc:
-            raise VadUnavailableError(
-                "onnxruntime is not installed") from exc
-        options = ort.SessionOptions()
-        options.intra_op_num_threads = 1
-        options.inter_op_num_threads = 1
-        session = ort.InferenceSession(
-            str(ensure_model()), sess_options=options,
-            providers=["CPUExecutionProvider"])
+        session = _get_cached_session()
     state = np.zeros((2, 1, 128), dtype=np.float32)
     context = np.zeros(CONTEXT_SAMPLES, dtype=np.float32)
+    sr_array = np.array(SAMPLE_RATE, dtype=np.int64)
     probabilities: list[float] = []
-    for start in range(0, len(samples), WINDOW_SAMPLES):
+    for idx, start in enumerate(range(0, len(samples), WINDOW_SAMPLES)):
+        if is_cancelled is not None and (idx & 31) == 0 and is_cancelled():
+            break
         window = samples[start:start + WINDOW_SAMPLES]
         if len(window) < WINDOW_SAMPLES:
             window = np.pad(window, (0, WINDOW_SAMPLES - len(window)))
         frame = np.concatenate([context, window]).reshape(1, -1)
         output, state = session.run(
-            None, {"input": frame, "state": state,
-                   "sr": np.array(SAMPLE_RATE, dtype=np.int64)})
+            None, {"input": frame, "state": state, "sr": sr_array})
         probabilities.append(float(output[0][0]))
         context = window[-CONTEXT_SAMPLES:]
     return probabilities
@@ -269,7 +287,8 @@ def probabilities_to_regions(
 
 
 def speech_regions(audio_path: str | Path,
-                   samples=None) -> list[tuple[float, float]] | None:
+                   samples=None, *,
+                   is_cancelled=None) -> list[tuple[float, float]] | None:
     """Speech regions for ``audio_path``, or ``None`` to fall back.
 
     ``None`` means "transcribe the whole file exactly as
@@ -284,7 +303,10 @@ def speech_regions(audio_path: str | Path,
             samples = decode_16k_mono(audio_path)
         if is_digital_silence(samples):
             return []
-        probabilities = speech_probabilities(samples)
+        probabilities = speech_probabilities(
+            samples, is_cancelled=is_cancelled)
+        if is_cancelled is not None and is_cancelled():
+            return []
     except Exception as exc:  # noqa: BLE001 — the gate never breaks a run
         logger.warning("VAD gate unavailable (%s); transcribing "
                        "the whole file.", exc)

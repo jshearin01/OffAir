@@ -87,8 +87,9 @@ from app.speakers.session import (
     suggest_for_session,
     write_suggestions,
 )
-from app.storage.bookmarks import add_bookmark, list_bookmarks
+from app.storage.bookmarks import add_bookmark, delete_bookmark, list_bookmarks
 from app.storage.browser import (
+    bm25_search_sessions,
     format_local_time,
     humanize_speaker_labels,
     hybrid_search,
@@ -1622,8 +1623,8 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         self.play_known_btn.setEnabled(False)
         self.rename_known_btn = QPushButton("Rename…")
         self.rename_known_btn.setToolTip(
-            "Rename the selected known speaker — the rename panel "
-            "below is filled in for you.")
+            "Rename the selected known speaker — updates their name "
+            "across every past recording.")
         self.rename_known_btn.setEnabled(False)
         self.suggestions_list = QListWidget()
         self.suggestions_list.setHorizontalScrollBarPolicy(
@@ -1653,7 +1654,7 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         self.confirm_btn = QPushButton("✓  Confirm selected suggestion")
         self.confirm_btn.setEnabled(False)
         self.correct_btn = QPushButton(
-            "Correct selected suggestion (use the name field above)")
+            "Correct selected (use name field below)")
         self.correct_btn.setEnabled(False)
         self._suggesting = False
         self._suggest_thread: QThread | None = None
@@ -1796,6 +1797,7 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         self.segments_list = QListWidget()
         self.segments_list.setHorizontalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.segments_list.setMinimumHeight(240)
         self.segments_list.setToolTip(
             "Click a segment to play that part of the recording.")
         # Transcript cleanup (Nov 10 2026): Original shows the
@@ -1814,6 +1816,15 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
             "Original shows the transcript as spoken; Cleaned up "
             "shows the version with fillers removed and names "
             "corrected. The as-spoken transcript is never changed.")
+        self.copy_transcript_btn = QPushButton("Copy transcript")
+        self.copy_transcript_btn.setEnabled(False)
+        self.copy_transcript_btn.setToolTip(
+            "Copy the currently displayed transcript version to your "
+            "clipboard.")
+        self.stop_playback_btn = QPushButton("■  Stop playback")
+        self.stop_playback_btn.setEnabled(False)
+        self.stop_playback_btn.setToolTip(
+            "Stop the audio currently playing.")
         self.reclean_btn = QPushButton("Clean up transcript")
         self.reclean_btn.setEnabled(False)
         self.reclean_btn.setToolTip(
@@ -1883,6 +1894,10 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         self.add_bookmark_btn.setToolTip(
             "Mark the moment now playing, the selected segment, "
             "or the start of the session when nothing is playing.")
+        self.delete_bookmark_btn = QPushButton("Delete bookmark")
+        self.delete_bookmark_btn.setEnabled(False)
+        self.delete_bookmark_btn.setToolTip(
+            "Delete the selected bookmark from this session.")
         self._polishing = False
         self._polish_quiet = False
         self._polish_thread: QThread | None = None
@@ -1896,6 +1911,9 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         if MULTIMEDIA_AVAILABLE:
             self._player = QMediaPlayer(self)
             self._player.setAudioOutput(QAudioOutput(self))
+        self._play_stop_timer = QTimer(self)
+        self._play_stop_timer.setSingleShot(True)
+        self._play_stop_timer.timeout.connect(self._stop_playback)
         # Follow-along (Nov 21 2026): while playback is active the
         # segment being played is highlighted in the transcript
         # list and scrolled into view. positionChanged is the
@@ -2043,6 +2061,8 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         self.segments_list.itemClicked.connect(self.on_segment_clicked)
         self.transcript_view_combo.currentIndexChanged.connect(
             self._on_transcript_view_changed)
+        self.copy_transcript_btn.clicked.connect(self._on_copy_transcript)
+        self.stop_playback_btn.clicked.connect(self._stop_playback)
         self.reclean_btn.clicked.connect(self.on_reclean)
         self.polish_btn.clicked.connect(self.on_polish)
         self.enterprise_btn.clicked.connect(self.on_enterprise_cleanup)
@@ -2056,8 +2076,14 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         self.bookmark_btn.clicked.connect(self._on_bookmark_button)
         self.bookmarks_list.itemClicked.connect(
             self._on_bookmark_item_clicked)
+        self.bookmarks_list.itemSelectionChanged.connect(
+            self._update_delete_bookmark_button)
         self.add_bookmark_btn.clicked.connect(
             self._on_add_bookmark_button)
+        self.delete_bookmark_btn.clicked.connect(
+            self._on_delete_bookmark_button)
+        self.rename_label_combo.currentTextChanged.connect(
+            self._update_rename_placeholder)
         self.waveform_widget.time_clicked.connect(
             self._on_waveform_clicked)
         # Device changes restart the pre-roll feeder with the new
@@ -2085,6 +2111,10 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
                            exc_info=True)
         self.mic_meter.set_theme(self.config.theme)
         self.system_meter.set_theme(self.config.theme)
+        self.waveform_widget.set_theme(self.config.theme)
+        help_tab = getattr(self, "help_tab", None)
+        if help_tab is not None and callable(getattr(help_tab, "set_theme", None)):
+            help_tab.set_theme(self.config.theme)
         self.refresh_devices()
         # Pre-roll feeder: built after the device combos are
         # populated (its indices come from them) and before the
@@ -2255,9 +2285,11 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
                                "recording will be microphone-only "
                                "until one appears")
             if missing:
+                joined = "; ".join(missing)
+                joined = joined[0].upper() + joined[1:]
                 hint.setText(
                     "Pick devices for this launch — the choice is "
-                    "not saved. " + "; ".join(missing) + ".")
+                    f"not saved. {joined}.")
             else:
                 hint.setText(
                     "Pick devices for this launch — the choice is "
@@ -2678,22 +2710,27 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
                 self.config.disk_warning_threshold_bytes)
             prunable_files = scan['files_prunable']
             prunable_sessions = scan['sessions_prunable']
-            hours = f"{self.config.audio_retention_hours:g}"
-            if prunable_files:
+            if self.config.audio_retention_hours is None:
                 retention_text = (
-                    f"Audio older than {hours} hours is "
-                    "deleted automatically; transcripts are kept. "
-                    f"{_format_bytes(scan['bytes_prunable'])} of old "
-                    f"audio in {prunable_files} "
-                    f"file{'s' if prunable_files != 1 else ''} from "
-                    f"{prunable_sessions} recording"
-                    f"{'s' if prunable_sessions != 1 else ''} "
-                    "is due for deletion.")
+                    "Automatic audio deletion is off — recordings and "
+                    "transcripts are kept until you delete them.")
             else:
-                retention_text = (
-                    f"Audio older than {hours} hours is "
-                    "deleted automatically; transcripts are kept. "
-                    "No old audio is due for deletion.")
+                hours = f"{self.config.audio_retention_hours:g}"
+                if prunable_files:
+                    retention_text = (
+                        f"Audio older than {hours} hours is "
+                        "deleted automatically; transcripts are kept. "
+                        f"{_format_bytes(scan['bytes_prunable'])} of old "
+                        f"audio in {prunable_files} "
+                        f"file{'s' if prunable_files != 1 else ''} from "
+                        f"{prunable_sessions} recording"
+                        f"{'s' if prunable_sessions != 1 else ''} "
+                        "is due for deletion.")
+                else:
+                    retention_text = (
+                        f"Audio older than {hours} hours is "
+                        "deleted automatically; transcripts are kept. "
+                        "No old audio is due for deletion.")
             text = (
                 f"Free space: {_format_bytes(status.free_bytes)} "
                 f"(warning below {threshold}). {retention_text}")
@@ -2954,7 +2991,7 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
             if exe is None:
                 self.mode_label.setText(
                     "Capture: one app — no app picked yet. Start "
-                    "your meeting app, then pick it above, or press "
+                    "your meeting app, then pick it below, or press "
                     "Record to capture everything you hear.")
                 return
             app_name = display_name_for_exe(exe)
@@ -3413,17 +3450,21 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         try:
             self.schedule_app_combo.clear()
             seen: set[str] = set()
+            seen_labels: set[str] = set()
             for session in sessions:
                 self.schedule_app_combo.addItem(
                     f"{session.display_name} — {session.state}",
                     session.exe_name)
                 seen.add(session.exe_name.lower())
+                seen_labels.add(session.display_name.lower())
             for exe in self.config.process_names:
-                if exe.lower() not in seen:
+                label = display_name_for_exe(exe)
+                if exe.lower() not in seen and label.lower() not in seen_labels:
                     self.schedule_app_combo.addItem(
-                        f"{display_name_for_exe(exe)} — not running",
+                        f"{label} — not running",
                         exe)
                     seen.add(exe.lower())
+                    seen_labels.add(label.lower())
             if (self._manual_schedule_app
                     and self._manual_schedule_app.lower() not in seen):
                 self.schedule_app_combo.addItem(
@@ -3543,6 +3584,7 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         if error is not None:
             QMessageBox.warning(self, "Cannot schedule", error)
             return
+        self.schedule_subject_edit.clear()
         self._reload_schedules(force=True)
         self._refresh_schedule_list()
         self.statusBar().showMessage(
@@ -3839,6 +3881,8 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         self.polish_btn.setEnabled(
             has_transcript and not self._polishing)
         self.transcript_view_combo.setEnabled(has_transcript)
+        if getattr(self, "copy_transcript_btn", None) is not None:
+            self.copy_transcript_btn.setEnabled(has_transcript)
         # Enterprise cleanup: needs a transcript, and never runs
         # while transcription/finalize is writing one.
         self.enterprise_btn.setEnabled(
@@ -3855,6 +3899,7 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         self.add_bookmark_btn.setEnabled(
             self.session_dir is not None and stopped
             and self.bookmarks_list is not None)
+        self._update_delete_bookmark_button()
         # The Dictation toggle must not flip mid-recording: it
         # describes the session being recorded.
         self.dictation_btn.setEnabled(
@@ -4771,15 +4816,24 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
                 self.segments_list.count() - 1)
             item.setData(Qt.ItemDataRole.UserRole,
                          (float(seg["start"]), float(seg["end"])))
-            # Speaker colour chip (Nov 21 2026): the segment's
-            # speaker colours its text, from the fixed palette.
+            # Speaker colour chip (Nov 21 2026): theme-aware palette so
+            # dark mode keeps high contrast (>9:1) on charcoal surfaces.
             item.setForeground(
-                QColor(color_for_speaker(str(display))))
+                QColor(color_for_speaker(
+                    str(display), dark=(self.config.theme == "dark"))))
 
     def _refresh_rename_labels(self, speakers: list[str]) -> None:
         self.rename_label_combo.clear()
         self.rename_label_combo.addItems(sorted(speakers))
+        self._update_rename_placeholder(self.rename_label_combo.currentText())
         self._update_buttons()
+
+    def _update_rename_placeholder(self, text: str) -> None:
+        target = text.strip()
+        if target:
+            self.rename_name_edit.setPlaceholderText(f"New name for {target}")
+        else:
+            self.rename_name_edit.setPlaceholderText("New name (blank clears it)")
 
     # ------------------------------------------- session loading (Nov 10) ---
     def load_session(self, session_dir) -> None:
@@ -4806,6 +4860,10 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
             raise RuntimeError(
                 "Cannot open another session while recording — "
                 "stop the recording first.")
+        self._stop_playback()
+        scroll = getattr(self, "_session_scroll", None)
+        if scroll is not None:
+            scroll.verticalScrollBar().setValue(0)
         self.session_dir = session_dir
         # A newly loaded session has no live state: the previous
         # recording's chunker / watermark must never leak into the
@@ -4983,13 +5041,19 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         self._on_view_changed(index)
 
     # ------------------------------------------------------------- Library ---
-    def _refresh_library_source_options(self) -> None:
+    def _refresh_library_source_options(
+            self, all_summaries: list | None = None) -> None:
         """Rebuild the Library source filter from the library's sources."""
         previous = self.library_source_combo.currentData()
-        try:
-            options = list_sources(Path(self.config.output_root))
-        except Exception:  # noqa: BLE001 — filter must not break the view
-            options = []
+        if all_summaries is not None:
+            present = {s.source for s in all_summaries if s.source}
+            options = [s for s in SOURCE_LABELS if s in present]
+            options.extend(sorted(present - set(SOURCE_LABELS)))
+        else:
+            try:
+                options = list_sources(Path(self.config.output_root))
+            except Exception:  # noqa: BLE001 — filter must not break the view
+                options = []
         self.library_source_combo.blockSignals(True)
         try:
             self.library_source_combo.clear()
@@ -5008,8 +5072,8 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
 
         Text search matches transcript text, speaker names, session
         id and app name; Semantic / Hybrid go through the MiniLM
-        index and fall back to text when the model is unavailable
-        (same behaviour as the Recording Browser).
+        index and fall back to BM25 lexical search when the model is
+        unavailable (same behaviour as the Recording Browser).
         """
         if not hasattr(self, "library_list"):
             return
@@ -5017,25 +5081,30 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         if query is None:
             query = self.library_search_edit.text()
         mode = self.library_mode_combo.currentData() or "text"
-        self._refresh_library_source_options()
-        self._refresh_library_speaker_options()
+        try:
+            all_summaries = list_session_summaries(root)
+        except Exception:  # noqa: BLE001 — list must not break the view
+            all_summaries = []
+        self._refresh_library_source_options(all_summaries)
+        self._refresh_library_speaker_options(all_summaries)
         selected_source = self.library_source_combo.currentData()
         selected_speaker = self._selected_library_speaker()
+        wanted_speaker = (selected_speaker or "").strip().lower()
         self._library_summaries: list = []
         self._library_hits: list = []
         self.library_list.clear()
+
+        def _matches_filters(summary) -> bool:
+            if selected_source is not None and summary.source != selected_source:
+                return False
+            if wanted_speaker and not any(
+                    str(name).strip().lower() == wanted_speaker
+                    for name in summary.speakers):
+                return False
+            return True
+
         if not query:
-            try:
-                summaries = list_session_summaries(
-                    root, source=selected_source,
-                    speaker=selected_speaker)
-            except Exception:  # noqa: BLE001 — list must not break the view
-                summaries = []
-            # Pinned-first, then newest, is the core's order
-            # (list_session_summaries). Week-group headers are
-            # added here, only on the unfiltered list: a header
-            # row carries a None parallel entry, so selection
-            # maps back to the session rows exactly.
+            summaries = [s for s in all_summaries if _matches_filters(s)]
             current_header = None
             for summary in summaries:
                 header = _week_header_for(summary)
@@ -5059,6 +5128,13 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
                 self.library_status_label.setText(
                     f"{count} recording"
                     f"{'' if count == 1 else 's'}")
+            elif selected_speaker is not None:
+                self.library_status_label.setText(
+                    f"No recordings with {selected_speaker}.")
+            elif selected_source is not None:
+                self.library_status_label.setText(
+                    f"No {SOURCE_LABELS.get(selected_source, selected_source)}"
+                    " recordings yet.")
             else:
                 self.library_status_label.setText(
                     "No sessions yet — record your first meeting "
@@ -5090,17 +5166,20 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         self.library_status_label.setText(
             "Searching by meaning — first use takes a moment…")
         try:
-            index = SemanticSearchIndex(
-                root, model_dir=self.config.semantic_model_dir,
-                use_gpu=self.config.use_gpu)
-            if mode == "hybrid":
-                hits = hybrid_search(root, query, index=index)
-            else:
-                hits = index.semantic_search(query)
+            with SemanticSearchIndex(
+                    root, model_dir=self.config.semantic_model_dir,
+                    use_gpu=self.config.use_gpu) as index:
+                if mode == "hybrid":
+                    hits = hybrid_search(
+                        root, query, index=index)
+                else:
+                    hits = index.semantic_search(query)
         except ModelNotAvailableError as exc:
-            summaries = search_sessions(
-                root, query, mode="text", source=selected_source,
-                speaker=selected_speaker)
+            logger.info("Library semantic search unavailable: %s", exc)
+            summaries = [
+                s for s in bm25_search_sessions(root, query)
+                if _matches_filters(s)
+            ]
             self._library_summaries = list(summaries)
             for summary in summaries:
                 title, meta = library_row_lines(summary)
@@ -5109,31 +5188,23 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
                 item.setToolTip(line)
                 self.library_list.addItem(item)
             self.library_status_label.setText(
-                f"Semantic search unavailable: {exc} Showing "
-                f"{len(summaries)} text match(es) instead."
+                f"Meaning search is offline — showing {len(summaries)} "
+                f"text match{'es' if len(summaries) != 1 else ''} instead."
                 if summaries else
-                f"No sessions match “{query}” — Semantic search "
-                f"unavailable: {exc}")
+                f"No recordings match “{query}” (meaning search is "
+                "offline — searched exact words instead).")
             self._update_library_action_buttons()
             return
+        summaries_by_id = {s.session_id: s for s in all_summaries}
         if selected_source is not None or selected_speaker is not None:
-            by_id = {s.session_id: s
-                     for s in list_session_summaries(root)}
             hits = [h for h in hits
-                    if by_id.get(h.session_id) is not None
-                    and (selected_source is None
-                         or by_id[h.session_id].source == selected_source)
-                    and (selected_speaker is None
-                         or any(str(s).lower()
-                                == str(selected_speaker).lower()
-                                for s in by_id[h.session_id].speakers))]
+                    if summaries_by_id.get(h.session_id) is not None
+                    and _matches_filters(summaries_by_id[h.session_id])]
         self._library_hits = hits
-        summaries = {s.session_id: s
-                     for s in list_session_summaries(root)}
         from app.storage.browser import SessionSummary
         from app.transcription.exports import format_txt_timestamp
         for hit in hits:
-            hit_summary = summaries.get(hit.session_id) or SessionSummary(
+            hit_summary = summaries_by_id.get(hit.session_id) or SessionSummary(
                 session_id=hit.session_id,
                 path=root / hit.session_id)
             title, _meta = library_row_lines(hit_summary)
@@ -5225,20 +5296,35 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         return False
 
     def _on_library_context_menu(self, pos) -> None:
-        """Right-click menu on a Library row: Delete the session."""
+        """Right-click menu on a Library row: Open, Star, Rename, Delete."""
         item = self.library_list.itemAt(pos)
         if item is None:
             return
         row = self.library_list.row(item)
         if row < 0 or row >= len(getattr(self, "_library_summaries", [])):
             return
-        if self._library_summaries[row] is None:
+        summary = self._library_summaries[row]
+        if summary is None:
             return  # week header, not a session
         self.library_list.setCurrentRow(row)
         self._update_library_action_buttons()
         menu = QMenu(self)
+        open_action = menu.addAction("Open in Session view")
+        star_action = menu.addAction("Unstar" if summary.pinned else "Star")
+        rename_action = menu.addAction("Rename…")
+        if hasattr(rename_action, "setEnabled"):
+            rename_action.setEnabled(not summary.calendar_linked)
+        if hasattr(menu, "addSeparator"):
+            menu.addSeparator()
         delete_action = menu.addAction("Delete session…")
-        if menu.exec(self.library_list.mapToGlobal(pos)) == delete_action:
+        chosen = menu.exec(self.library_list.mapToGlobal(pos))
+        if chosen == open_action:
+            self._on_library_open()
+        elif chosen == star_action:
+            self._on_library_star_toggle()
+        elif chosen == rename_action:
+            self._on_library_rename()
+        elif chosen == delete_action:
             self._on_library_delete()
 
     def _on_library_delete(self) -> None:
@@ -5296,6 +5382,7 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         returns to the no-session empty state, and the Session
         chooser falls back to the newest remaining session.
         """
+        self._stop_playback()
         self.session_dir = None
         self._live_chunker = None
         self._live_busy = False
@@ -5340,11 +5427,21 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         summary = self._selected_library_summary()
         if summary is None or summary.calendar_linked:
             return
-        text, ok = QInputDialog.getText(
-            self, "Rename session", "Session name:",
-            text=summary.display_name)
-        if not ok:
-            return
+        if hasattr(QInputDialog, "DialogCode"):
+            dialog = QInputDialog(self)
+            dialog.setWindowTitle("Rename session")
+            dialog.setLabelText("Session name:")
+            dialog.setTextValue(summary.display_name)
+            dialog.setMinimumWidth(420)
+            if dialog.exec() != QInputDialog.DialogCode.Accepted:
+                return
+            text = dialog.textValue()
+        else:
+            text, ok = QInputDialog.getText(
+                self, "Rename session", "Session name:",
+                text=summary.display_name)
+            if not ok:
+                return
         try:
             rename_session(summary.path, text)
         except ValueError as exc:
@@ -5356,6 +5453,9 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
                 and Path(self.session_dir) == Path(summary.path)):
             self._update_loaded_session_label()
             self._refresh_session_chooser(select=self.session_dir)
+        calendar = getattr(self, "calendar_widget", None)
+        if calendar is not None:
+            calendar.refresh()
         self.statusBar().showMessage(
             f"Renamed session to “{text.strip()}”")
 
@@ -5532,6 +5632,8 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
             snapshot_config, snapshot_names,
             self._advanced_settings_values())
         form = dialog._form_scroll.takeWidget()
+        if getattr(dialog, "title_label", None) is not None:
+            dialog.title_label.setVisible(False)
         self._settings_form_holder.layout().addWidget(form)
         if old_dialog is not None:
             old_dialog.deleteLater()
@@ -5586,6 +5688,7 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         """
         from app.config import save_settings
 
+        theme_changed = new_config.theme != self.config.theme
         self.config = new_config
         self._tinyfix_explicit = bool(
             new_config.tinyfix_enabled_explicit)
@@ -5600,6 +5703,13 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
                            exc_info=True)
         self.mic_meter.set_theme(new_config.theme)
         self.system_meter.set_theme(new_config.theme)
+        if getattr(self, "waveform_widget", None) is not None:
+            self.waveform_widget.set_theme(new_config.theme)
+        help_tab = getattr(self, "help_tab", None)
+        if help_tab is not None and callable(getattr(help_tab, "set_theme", None)):
+            help_tab.set_theme(new_config.theme)
+        if theme_changed and self.session_dir is not None:
+            self._refresh_segments_list()
         try:
             self.model_combo.setCurrentText(
                 self.model_combo.itemText(
@@ -6108,28 +6218,82 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
             return
         self.rename_name_edit.clear()
         self._refresh_segments_list()
+        self._refresh_rename_labels(self._transcript_speakers())
         self._refresh_known_speakers()
+        self._refresh_library()
+        calendar = getattr(self, "calendar_widget", None)
+        if calendar is not None:
+            calendar.refresh()
+        if self._person_name == old_display and new_name:
+            self._person_name = new_name
+            self._refresh_person_view()
         self._update_buttons()
 
-    def _play_audio(self, audio: Path, start: float, end: float) -> bool:
+    def _stop_playback(self) -> None:
+        """Stop audio playback and cancel any pending stop timer."""
+        timer = getattr(self, "_play_stop_timer", None)
+        if timer is not None:
+            timer.stop()
+        if self._player is not None:
+            self._player.stop()
+        stop_btn = getattr(self, "stop_playback_btn", None)
+        if stop_btn is not None:
+            stop_btn.setEnabled(False)
+
+    def _on_copy_transcript(self) -> None:
+        """Copy the currently shown transcript version to the clipboard."""
+        lines: list[str] = []
+        for idx in range(self.segments_list.count()):
+            item = self.segments_list.item(idx)
+            if item.flags() == Qt.ItemFlag.NoItemFlags:
+                continue
+            lines.append(item.text())
+        if not lines:
+            self.statusBar().showMessage("Nothing to copy yet.")
+            return
+        clipboard = QApplication.clipboard()
+        if clipboard is not None:
+            clipboard.setText("\n".join(lines))
+        btn = getattr(self, "copy_transcript_btn", None)
+        if btn is not None:
+            btn.setText("Copied!")
+
+            def _restore() -> None:
+                try:
+                    btn.setText("Copy transcript")
+                except RuntimeError:
+                    pass
+
+            QTimer.singleShot(1500, _restore)
+        self.statusBar().showMessage(
+            f"Copied {len(lines)} transcript segment"
+            f"{'' if len(lines) == 1 else 's'} to clipboard.")
+
+    def _play_audio(self, audio: Path, start: float,
+                    end: float | None) -> bool:
         """Play one stretch of audio through the shared player.
 
         Returns False (with a status reason) when playback is
-        unavailable, so a caller never has to guess. The player
-        stops at the end of the stretch (best-effort; a few ms of
-        drift is fine). Shared by segment click-to-play and the
-        speaker voice samples.
+        unavailable, so a caller never has to guess. Cancels any
+        previous stop timer before starting a new stretch so back-
+        to-back clicks never cut each other short. When ``end`` is
+        None (e.g. bookmark / waveform seek), plays until stopped
+        or end of file.
         """
         if self._player is None:
             self.status_label.setText(
                 "Playback needs QtMultimedia — not installed with this "
                 "PyQt6 build. The transcript files are unaffected.")
             return False
+        self._play_stop_timer.stop()
         self._player.setSource(QUrl.fromLocalFile(str(audio)))
-        self._player.setPosition(int(start * 1000))
+        self._player.setPosition(int(max(0.0, start) * 1000))
         self._player.play()
-        QTimer.singleShot(int(max(0.0, (end - start)) * 1000),
-                          self._player.stop)
+        stop_btn = getattr(self, "stop_playback_btn", None)
+        if stop_btn is not None:
+            stop_btn.setEnabled(True)
+        if end is not None and end > start:
+            self._play_stop_timer.start(int((end - start) * 1000))
         return True
 
     def on_segment_clicked(self, item) -> None:
@@ -6378,13 +6542,12 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         for session in sessions:
             started = session.get("start_time") or ""
             count = session['utterance_count']
-            label = (f"{count} thing"
-                     f"{'s' if count != 1 else ''} said")
+            count_label = (f"{count} thing"
+                           f"{'s' if count != 1 else ''} said")
+            title = (session.get("display_name") or "").strip()
             date_text = format_local_time(started)
-            if date_text:
-                # Human date/time, never the folder name or the raw
-                # ISO stamp.
-                label = f"{date_text} — {label}"
+            parts = [p for p in (title, date_text, count_label) if p]
+            label = " — ".join(parts)
             item = QListWidgetItem(label)
             item.setData(Qt.ItemDataRole.UserRole, session["path"])
             sessions_list.addItem(item)
@@ -6452,15 +6615,15 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
     def _rename_known_speaker_named(self, name: str) -> None:
         """Rename ``name`` via the rename panel (shared by People).
 
-        :meth:`on_rename_known_speaker` fills the rename panel
-        from the current list selection; this variant does the
-        same work for an explicit name (the person page), then
-        refreshes the page under the new name when the rename
-        lands.
+        Matches by the ``UserRole`` speaker name stored on each
+        ``known_speakers_list`` row (not the formatted row text,
+        which includes the sample count).
         """
         found = False
         for index in range(self.known_speakers_list.count()):
-            if self.known_speakers_list.item(index).text() == name:
+            item = self.known_speakers_list.item(index)
+            stored = item.data(Qt.ItemDataRole.UserRole)
+            if stored == name or item.text() == name:
                 self.known_speakers_list.setCurrentRow(index)
                 found = True
                 break
@@ -6564,11 +6727,13 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         """
         self.bookmarks_list.clear()
         if self.session_dir is None:
+            self._update_delete_bookmark_button()
             return
         try:
             bookmarks = list_bookmarks(self.session_dir)
         except Exception:  # noqa: BLE001 — an empty list is shown
             logger.exception("Bookmark list failed")
+            self._update_delete_bookmark_button()
             return
         if not bookmarks:
             item = QListWidgetItem(
@@ -6576,6 +6741,7 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
                 "or add one at the current moment.")
             item.setFlags(Qt.ItemFlag.NoItemFlags)
             self.bookmarks_list.addItem(item)
+            self._update_delete_bookmark_button()
             return
         for bookmark in bookmarks:
             label = bookmark.label or "Bookmark"
@@ -6583,6 +6749,8 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
             if not bookmark.audio_available:
                 text += " (audio deleted)"
             item = QListWidgetItem(text)
+            item.setData(Qt.ItemDataRole.UserRole + 1,
+                         (bookmark.t, bookmark.created))
             if bookmark.audio_available:
                 item.setData(Qt.ItemDataRole.UserRole, bookmark.t)
             else:
@@ -6592,9 +6760,40 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
                     "The audio for this moment was deleted by the "
                     "retention rule, so it cannot be played.")
             self.bookmarks_list.addItem(item)
+        self._update_delete_bookmark_button()
+
+    def _update_delete_bookmark_button(self) -> None:
+        btn = getattr(self, "delete_bookmark_btn", None)
+        if btn is None:
+            return
+        item = self.bookmarks_list.currentItem()
+        key = (item.data(Qt.ItemDataRole.UserRole + 1)
+               if item is not None else None)
+        btn.setEnabled(self.session_dir is not None and key is not None)
+
+    def _on_delete_bookmark_button(self) -> None:
+        """Delete the currently selected bookmark from the session."""
+        if self.session_dir is None:
+            return
+        item = self.bookmarks_list.currentItem()
+        if item is None:
+            return
+        key = item.data(Qt.ItemDataRole.UserRole + 1)
+        if not isinstance(key, tuple) or len(key) != 2:
+            return
+        bm_t, bm_created = key
+        try:
+            if delete_bookmark(self.session_dir, bm_t, created=bm_created):
+                self._refresh_bookmarks_list()
+                self._apply_waveform_segments_and_bookmarks()
+                self.statusBar().showMessage("Bookmark deleted.")
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("Delete bookmark failed")
+            self.statusBar().showMessage(f"Could not delete bookmark: {exc}")
 
     def _on_bookmark_item_clicked(self, item) -> None:
         """Click-to-seek: play from the bookmark, highlight it."""
+        self._update_delete_bookmark_button()
         at = item.data(Qt.ItemDataRole.UserRole)
         if at is None or self.session_dir is None:
             return
@@ -6775,23 +6974,28 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         """
         segments = []
         if self.session_dir is not None:
-            try:
-                import json as _json
+            transcript_path = self.session_dir / TRANSCRIPT_JSON
+            if transcript_path.exists():
+                try:
+                    import json as _json
 
-                payload = _json.loads(
-                    (self.session_dir / TRANSCRIPT_JSON).read_text(
-                        encoding="utf-8"))
-                names = load_speaker_names(self.session_dir)
-                for segment in payload.get("segments", []):
-                    speaker = segment.get("speaker")
-                    display = (names.get(speaker, speaker)
-                               if speaker else "Speaker")
-                    segments.append((
-                        float(segment.get("start", 0.0)),
-                        float(segment.get("end", 0.0)),
-                        str(display)))
-            except Exception:  # noqa: BLE001 — strip is optional
-                logger.exception("Waveform speaker strip failed")
+                    payload = _json.loads(
+                        transcript_path.read_text(encoding="utf-8"))
+                    try:
+                        names = load_speaker_names(self.session_dir)
+                    except ValueError:
+                        names = {}
+                    for segment in payload.get("segments", []):
+                        speaker = segment.get("speaker")
+                        display = (names.get(speaker, speaker)
+                                   if speaker else "Speaker")
+                        segments.append((
+                            float(segment.get("start", 0.0)),
+                            float(segment.get("end", 0.0)),
+                            str(display)))
+                except Exception:  # noqa: BLE001 — strip is optional
+                    logger.warning("Waveform speaker strip unavailable",
+                                   exc_info=True)
         self.waveform_widget.set_segments(segments)
         marks = []
         if self.session_dir is not None:
@@ -6843,8 +7047,11 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
 
     # ----------------------------------------------- follow-along (Nov 21) --
     def _on_playback_state_changed(self, state) -> None:
-        """Start/stop the follow-along poll with playback."""
+        """Start/stop the follow-along poll and Stop button with playback."""
         playing = (state == QMediaPlayer.PlaybackState.PlayingState)
+        stop_btn = getattr(self, "stop_playback_btn", None)
+        if stop_btn is not None:
+            stop_btn.setEnabled(playing)
         if playing:
             self._follow_timer.start()
         else:
@@ -6978,16 +7185,26 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
             logger.exception("Library speaker list failed")
         return sorted(names, key=str.lower)
 
-    def _refresh_library_speaker_options(self) -> None:
+    def _refresh_library_speaker_options(
+            self, all_summaries: list | None = None) -> None:
         combo = getattr(self, "library_speaker_combo", None)
         if combo is None:
             return
         current = combo.currentData()
+        if all_summaries is not None:
+            seen: set[str] = set()
+            for summary in all_summaries:
+                for speaker in summary.speakers:
+                    if speaker:
+                        seen.add(speaker)
+            speaker_names = sorted(seen)
+        else:
+            speaker_names = self._library_speaker_names()
         combo.blockSignals(True)
         try:
             combo.clear()
             combo.addItem("All speakers", None)
-            for name in self._library_speaker_names():
+            for name in speaker_names:
                 combo.addItem(name, name)
             index = combo.findData(current)
             combo.setCurrentIndex(index if index >= 0 else 0)
@@ -7017,21 +7234,26 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         button.setText("★ Unstar" if summary.pinned else "☆ Star")
 
     def _on_library_star_toggle(self) -> None:
-        """Pin / unpin the selected Library session, then refresh."""
+        """Star / unstar the selected Library session, keeping selection."""
         summary = self._selected_library_summary()
         if summary is None:
             return
         session_dir = Path(summary.path)
+        new_pinned = not summary.pinned
         try:
-            update_metadata(session_dir, pinned=not summary.pinned)
+            update_metadata(session_dir, pinned=new_pinned)
         except Exception as exc:  # noqa: BLE001 — reported, not fatal
-            logger.exception("Pin toggle failed")
-            QMessageBox.warning(self, "Could not change the pin",
-                                str(exc))
+            logger.exception("Star toggle failed")
+            QMessageBox.warning(self, "Could not update star", str(exc))
             return
         self._refresh_library()
+        for row, entry in enumerate(getattr(self, "_library_summaries", [])):
+            if entry is not None and Path(entry.path) == session_dir:
+                self.library_list.setCurrentRow(row)
+                break
+        self._update_library_action_buttons()
         self.statusBar().showMessage(
-            ("Pinned " if not summary.pinned else "Unpinned ")
+            ("Starred " if new_pinned else "Unstarred ")
             + f"“{summary.display_name}”")
 
     def _refresh_known_speakers(self) -> None:
@@ -7133,20 +7355,46 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         """Start renaming the selected known speaker.
 
         Fills in the rename panel on the Session view with the
-        speaker's name and switches to it, putting the cursor in
-        the name field — the rename itself still goes through the
-        Rename speaker button, so the identity path (database +
-        every past session) is unchanged. Double-clicking a known
-        speaker does the same thing.
+        speaker's name, switches to it, scrolls the rename panel
+        into view, and focuses the name field. When no session is
+        loaded yet, opens a direct rename prompt for the identity
+        in speakers.db.
         """
         name = self._selected_known_speaker()
         if name is None:
             return
         if not self.session_dir:
-            self.status_label.setText(
-                "Rename needs a session — record or process one first; "
-                "the rename panel on the Session view works on the "
-                "loaded session.")
+            dialog = QInputDialog(self)
+            dialog.setWindowTitle("Rename speaker")
+            dialog.setLabelText(f"New name for {name}:")
+            dialog.setTextValue(name)
+            dialog.setMinimumWidth(420)
+            if dialog.exec() != QInputDialog.DialogCode.Accepted:
+                return
+            new_name = dialog.textValue().strip()
+            if not new_name or new_name == name:
+                return
+            try:
+                db = SpeakerDatabase(self._speakers_db_path())
+                try:
+                    result = rename_identity(
+                        db, self.config.output_root, name, new_name)
+                finally:
+                    db.close()
+            except Exception as exc:  # noqa: BLE001 — surfaced to user
+                QMessageBox.critical(self, "Rename failed", str(exc))
+                return
+            updated_count = len(result["sessions_updated"])
+            self.status_label.setText(f"Renamed {name} → {new_name}")
+            self.statusBar().showMessage(
+                f"Renamed {name} → {new_name} in {updated_count} "
+                f"recording{'' if updated_count == 1 else 's'}.")
+            self._refresh_known_speakers()
+            self._refresh_library()
+            if self._person_name == name:
+                self._person_name = new_name
+                self._refresh_person_view()
+            self._update_buttons()
             return
         if self.rename_label_combo.findText(name) < 0:
             self.rename_label_combo.addItem(name)
@@ -7154,11 +7402,13 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         self.rename_name_edit.setPlaceholderText(f"New name for {name}")
         self.rename_name_edit.clear()
         self.show_view("Session")
+        scroll = getattr(self, "_session_scroll", None)
+        if scroll is not None:
+            scroll.ensureWidgetVisible(self.rename_btn, 0, 80)
         self.rename_name_edit.setFocus()
-        self.status_label.setText(
-            f"Renaming {name} — type the new name below and press "
-            "“Rename speaker”. A learned speaker is renamed in every "
-            "past session, not just this one.")
+        self.status_label.setText(f"Renaming {name}")
+        self.statusBar().showMessage(
+            f"Renaming {name} — type the new name and press “Rename speaker”.")
         self._update_buttons()
 
     def on_suggest(self) -> None:

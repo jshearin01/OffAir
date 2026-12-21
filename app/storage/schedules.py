@@ -197,19 +197,41 @@ class Schedule:
         )
 
 
-def _read_records(path: Path) -> tuple[list[dict], list[dict]]:
-    """(valid, malformed) raw records from the store file.
+def _read_records(path: Path, *,
+                  strict_io: bool = False) -> tuple[list[Schedule], list[dict]]:
+    """(valid_schedules, malformed) records from the store file.
 
-    A missing file is empty, not an error. An unreadable file, bad
-    JSON, or a wrong-shaped payload logs and reads as empty — the
-    caller must never crash on this file. Malformed entries are
-    returned separately so the caller can log them once.
+    A missing file is empty, not an error. On read paths, an unreadable
+    file, bad JSON, or wrong-shaped payload logs and reads as empty.
+    On write-merge paths (``strict_io=True``), a transient ``OSError``
+    retries briefly and re-raises instead of overwriting all existing
+    schedules with an empty list.
     """
+    import time
     if not path.exists():
         return [], []
+    raw_text = None
+    attempts = 3 if strict_io else 1
+    for attempt in range(attempts):
+        try:
+            raw_text = path.read_text(encoding="utf-8")
+            break
+        except OSError as exc:
+            if strict_io:
+                if attempt + 1 < attempts:
+                    time.sleep(0.05 * (attempt + 1))
+                    continue
+                raise
+            logger.warning("Schedules file %s unreadable (%s); "
+                           "treating as empty", path, exc)
+            return [], []
+        except UnicodeDecodeError as exc:
+            logger.warning("Schedules file %s unreadable (%s); "
+                           "treating as empty", path, exc)
+            return [], []
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError, UnicodeDecodeError) as exc:
+        payload = json.loads(raw_text or "")
+    except json.JSONDecodeError as exc:
         logger.warning("Schedules file %s unreadable (%s); "
                        "treating as empty", path, exc)
         return [], []
@@ -223,14 +245,14 @@ def _read_records(path: Path) -> tuple[list[dict], list[dict]]:
                        "(expected a list under 'schedules'); "
                        "treating as empty", path)
         return [], []
-    valid: list[dict] = []
+    valid: list[Schedule] = []
     malformed: list[dict] = []
     for item in raw:
         schedule = Schedule.from_dict(item)
         if schedule is None:
             malformed.append(item)
         else:
-            valid.append(schedule.to_dict())
+            valid.append(schedule)
     return valid, malformed
 
 
@@ -245,17 +267,25 @@ def load_schedules(path: str | Path | None = None) -> list[Schedule]:
     if malformed:
         logger.warning("Skipping %d malformed schedule record(s) "
                        "in %s", len(malformed), target)
-    return [Schedule.from_dict(item) for item in valid  # type: ignore[misc]
-            if Schedule.from_dict(item) is not None]
+    return valid
 
 
 def _write_atomic(path: Path, records: list[dict]) -> None:
-    """Write the store atomically (temp file + os.replace)."""
+    """Write the store atomically (unique temp file + os.replace)."""
+    import tempfile
+
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps({"schedules": records}, indent=2),
-                   encoding="utf-8")
-    os.replace(tmp, path)
+    payload = json.dumps({"schedules": records}, indent=2)
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(payload)
+        os.replace(tmp, path)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def _save_merged(path: Path, updated: list[Schedule]) -> None:
@@ -266,7 +296,8 @@ def _save_merged(path: Path, updated: list[Schedule]) -> None:
     This is what makes an app-side mark-fired safe against an
     MCP-side create that landed in between.
     """
-    current, _ = _read_records(path)
+    current_schedules, _ = _read_records(path, strict_io=True)
+    current = [s.to_dict() for s in current_schedules]
     by_id = {item["id"]: item for item in current}
     for schedule in updated:
         by_id[schedule.id] = schedule.to_dict()
@@ -292,8 +323,8 @@ def _save_without_ids(path: Path, remove_ids: set[str]) -> None:
     other side) is preserved. Used only by
     :func:`delete_schedule`.
     """
-    current, _ = _read_records(path)
-    kept = [item for item in current if item["id"] not in remove_ids]
+    current_schedules, _ = _read_records(path, strict_io=True)
+    kept = [s.to_dict() for s in current_schedules if s.id not in remove_ids]
     _write_atomic(path, kept)
 
 
@@ -471,7 +502,7 @@ def visible_schedules(schedules: list[Schedule],
     history = sorted(
         (s for s in schedules
          if s.status != "pending"
-         and (s.fired_at is None or s.fired_at >= cutoff)),
+         and (s.fired_at or s.fire_at) >= cutoff),
         key=lambda s: s.fired_at or s.fire_at, reverse=True)
     return pending + history
 

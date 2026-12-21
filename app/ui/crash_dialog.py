@@ -92,6 +92,10 @@ def show_crash_dialog(error_text: str,
         raise RuntimeError(
             "PyQt6 is not installed — cannot show a crash dialog. "
             f"The error was logged instead: {error_text[:200]}")
+    if QApplication.instance() is None:
+        raise RuntimeError(
+            "No QApplication is running — cannot show a crash dialog. "
+            f"The error was logged instead: {error_text[:200]}")
     dialog = CrashDialog(error_text, log_path, parent)
     dialog.exec()
     return True

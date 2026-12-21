@@ -16,7 +16,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "offair"
-version = "1.0.1"
+version = "1.0.9"
 description = "OffAir — local meeting recorder, transcriber and speaker learning"
 requires-python = ">=3.10"
 
@@ -27,6 +27,7 @@ offair-mcp = "app.mcp.server:main"
 packages = [
     "app",
     "app.audio",
+    "app.calendar",
     "app.diarization",
     "app.exports",
     "app.mcp",
@@ -35,4 +36,5 @@ packages = [
     "app.storage",
     "app.transcription",
     "app.ui",
+    "app.ui.views",
 ]

@@ -208,6 +208,8 @@ def list_microphones() -> list[AudioDeviceInfo]:
                     continue
                 if int(info.get("maxInputChannels", 0)) <= 0:
                     continue
+                if bool(info.get("isLoopbackDevice", False)):
+                    continue
                 devices.append(AudioDeviceInfo(
                     index=int(index),
                     name=str(info.get("name", f"Input {index}")),
@@ -240,17 +242,26 @@ def list_loopback_devices() -> list[AudioDeviceInfo]:
     try:
         # Serialised — see the note on the microphone list above.
         with PYAUDIO_INIT_LOCK, p.PyAudio() as audio:
+            default_lb_index = None
+            try:
+                default_lb_index = audio.get_default_wasapi_loopback()["index"]
+            except Exception:
+                pass
             try:
                 generator = audio.get_loopback_device_info_generator()
             except Exception:
                 logger.exception("Loopback enumeration not supported")
                 return []
             for info in generator:
+                idx = int(info["index"])
+                is_def = (idx == default_lb_index
+                          if default_lb_index is not None
+                          else bool(info.get("isDefault", False)))
                 devices.append(AudioDeviceInfo(
-                    index=int(info["index"]),
-                    name=str(info.get("name", f"Loopback {info['index']}")),
+                    index=idx,
+                    name=str(info.get("name", f"Loopback {idx}")),
                     is_loopback=True,
-                    is_default=bool(info.get("isDefault", False)),
+                    is_default=is_def,
                     max_input_channels=int(info.get("maxInputChannels", 0)),
                     default_sample_rate=float(info.get("defaultSampleRate", 0) or 0),
                 ))

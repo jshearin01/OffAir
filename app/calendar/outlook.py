@@ -238,8 +238,8 @@ def find_event_for_session(start_dt: datetime, end_dt: datetime, *,
         namespace = _get_outlook_namespace(client)
         folder = namespace.GetDefaultFolder(OL_FOLDER_CALENDAR)
         items = folder.Items
-        items.IncludeRecurrences = True
         items.Sort("[Start]")
+        items.IncludeRecurrences = True
         window_start = rec_start - QUERY_LOOKBACK
         window_end = rec_end + START_WINDOW
         restrict = (
@@ -343,7 +343,7 @@ def link_session(session_dir: str | Path, *, enabled: bool = True,
         logger.exception("Outlook linking failed for %s", session_dir)
         return stored
     try:
-        update_metadata(session_dir, calendar_event=event)
+        update_metadata(session_dir, _backfill=False, calendar_event=event)
     except Exception:  # noqa: BLE001 — metadata write failure is not fatal
         logger.warning("Could not store calendar link for %s",
                        session_dir, exc_info=True)

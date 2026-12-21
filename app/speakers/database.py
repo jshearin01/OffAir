@@ -70,6 +70,8 @@ class SpeakerDatabase:
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._conn = sqlite3.connect(str(self.db_path))
+        self._conn.execute("PRAGMA journal_mode = WAL")
+        self._conn.execute("PRAGMA busy_timeout = 5000")
         self._conn.execute("PRAGMA foreign_keys = ON")
         self._conn.executescript(_SCHEMA)
         self._conn.commit()
@@ -246,7 +248,12 @@ class SpeakerDatabase:
         ).fetchall()
         if not rows:
             return None
-        vecs = [np.frombuffer(r[0], dtype=np.float32) for r in rows]
+        expected_dim = int(rows[0][1])
+        vecs = [np.frombuffer(r[0], dtype=np.float32)
+                for r in rows if int(r[1]) == expected_dim
+                and len(r[0]) == expected_dim * 4]
+        if not vecs:
+            return None
         mean = np.mean(vecs, axis=0).astype(np.float64)
         norm = float(np.linalg.norm(mean))
         if norm == 0:
@@ -260,11 +267,40 @@ class SpeakerDatabase:
         With ``backend`` set, only speakers of that backend are
         returned — matching must never compare across backends.
         """
-        out: dict[str, np.ndarray] = {}
-        for speaker in self.list_speakers():
-            if backend is not None and speaker["backend"] != backend:
+        if backend is not None:
+            rows = self._conn.execute(
+                "SELECT s.name, e.embedding, e.dim "
+                "FROM speakers s "
+                "JOIN embeddings e ON e.speaker_id = s.id "
+                "AND e.backend = s.backend "
+                "WHERE s.backend = ? "
+                "ORDER BY s.name, e.id",
+                (backend,),
+            ).fetchall()
+        else:
+            rows = self._conn.execute(
+                "SELECT s.name, e.embedding, e.dim "
+                "FROM speakers s "
+                "JOIN embeddings e ON e.speaker_id = s.id "
+                "AND e.backend = s.backend "
+                "ORDER BY s.name, e.id"
+            ).fetchall()
+        grouped: dict[str, list[np.ndarray]] = {}
+        dims: dict[str, int] = {}
+        for name, blob, dim in rows:
+            dim_int = int(dim)
+            if len(blob) != dim_int * 4:
                 continue
-            vec = self.speaker_embedding(speaker["name"])
-            if vec is not None:
-                out[speaker["name"]] = vec
+            if name not in dims:
+                dims[name] = dim_int
+            elif dims[name] != dim_int:
+                continue
+            grouped.setdefault(name, []).append(
+                np.frombuffer(blob, dtype=np.float32))
+        out: dict[str, np.ndarray] = {}
+        for name, vecs in grouped.items():
+            mean = np.mean(vecs, axis=0).astype(np.float64)
+            norm = float(np.linalg.norm(mean))
+            if norm > 0:
+                out[name] = (mean / norm).astype(np.float32)
         return out

@@ -113,11 +113,6 @@ def verify_artifact(path: str | Path, *, expected_bytes: int | None = None,
     except OSError as exc:
         raise ArtifactVerificationError(
             f"{name} is missing or unreadable: {exc}") from exc
-    if expected_bytes is not None and size != expected_bytes:
-        raise ArtifactVerificationError(
-            f"{name} has an unexpected size (got {size} bytes, "
-            f"expected {expected_bytes}) — the file may be "
-            f"truncated or the release may have changed")
     try:
         if file_contains_markup(path):
             raise ArtifactVerificationError(
@@ -127,6 +122,11 @@ def verify_artifact(path: str | Path, *, expected_bytes: int | None = None,
     except OSError as exc:
         raise ArtifactVerificationError(
             f"{name} is unreadable: {exc}") from exc
+    if expected_bytes is not None and size != expected_bytes:
+        raise ArtifactVerificationError(
+            f"{name} has an unexpected size (got {size} bytes, "
+            f"expected {expected_bytes}) — the file may be "
+            f"truncated or the release may have changed")
     if expected_sha256 is not None:
         actual = sha256_file(path)
         if actual != expected_sha256:
@@ -172,4 +172,8 @@ def install_verified(tmp_path: str | Path, dest_path: str | Path, *,
     except ArtifactVerificationError:
         tmp_path.unlink(missing_ok=True)
         raise
-    os.replace(tmp_path, dest_path)
+    try:
+        os.replace(tmp_path, dest_path)
+    except OSError:
+        tmp_path.unlink(missing_ok=True)
+        raise

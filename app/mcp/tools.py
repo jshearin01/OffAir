@@ -312,13 +312,15 @@ class OffAirMCPTools:
     def __init__(self, output_root: str | Path,
                  index: SemanticSearchIndex | None = None,
                  ollama_client: OllamaClient | None = None,
-                 schedules_path: str | Path | None = None) -> None:
+                 schedules_path: str | Path | None = None,
+                 config=None) -> None:
         self.output_root = Path(output_root)
         self._index = index
         self._ollama_client = ollama_client
         self._schedules_path = (
             Path(schedules_path) if schedules_path is not None
             else None)
+        self._config = config
 
     # ------------------------------------------------------------ helpers --
     def _find_session_dir(self, session_id: str) -> Path:
@@ -326,9 +328,11 @@ class OffAirMCPTools:
         session_id = str(session_id).strip()
         if not session_id:
             raise ValueError("session_id must not be blank")
-        for session_dir in list_sessions(self.output_root):
-            if session_dir.name == session_id:
-                return session_dir
+        if ("/" not in session_id and "\\" not in session_id
+                and session_id not in (".", "..")):
+            candidate = self.output_root / session_id
+            if candidate.is_dir() and (candidate / "metadata.json").exists():
+                return candidate
         raise ValueError(f"No session {session_id!r} under "
                          f"{self.output_root}")
 
@@ -336,33 +340,31 @@ class OffAirMCPTools:
         """A search index for one call (see :meth:`_release_index`).
 
         When an index was injected (tests) it is reused; otherwise a
-        fresh one is built per call.
+        fresh one is built per call (sharing the process-wide cached
+        MiniLM embedder so ONNX weights aren't reloaded per call).
         """
         if self._index is not None:
             return self._index
-        return SemanticSearchIndex(self.output_root)
+        model_dir = (getattr(self._config, "semantic_model_dir", None)
+                     if self._config is not None else None)
+        use_gpu = (bool(getattr(self._config, "use_gpu", True))
+                   if self._config is not None else True)
+        return SemanticSearchIndex(
+            self.output_root, model_dir=model_dir, use_gpu=use_gpu)
 
     def _release_index(self, index: SemanticSearchIndex) -> None:
-        """Close a per-call index; an injected one is left alone.
-
-        WHY fresh-per-call: the MCP SDK runs each sync tool in a
-        worker thread (``anyio.to_thread``), and the thread varies
-        from call to call. :class:`SemanticSearchIndex` holds one
-        ``sqlite3`` connection, and SQLite objects may only be used
-        from the thread that created them — caching one index on
-        ``self`` crashed the second semantic search that landed on
-        a different thread (``sqlite3.ProgrammingError``, found by
-        re-running the manual check). A fresh connection per call
-        is cheap (one file open) and always thread-correct; the
-        injected test index is single-threaded, so reusing it is
-        safe and keeps the fake embedder shared across calls.
-        """
+        """Close a per-call index; an injected one is left alone."""
         if index is not self._index:
             index.close()
 
     def _ollama(self) -> OllamaClient:
         if self._ollama_client is None:
-            self._ollama_client = OllamaClient()
+            if self._config is not None:
+                self._ollama_client = OllamaClient(
+                    base_url=self._config.ollama_base_url,
+                    model=self._config.ollama_model)
+            else:
+                self._ollama_client = OllamaClient()
         return self._ollama_client
 
     @staticmethod

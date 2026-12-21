@@ -112,10 +112,15 @@ def _mel_to_hz(mel: np.ndarray) -> np.ndarray:
 def _mel_filterbank(n_fft: int, sample_rate: int, n_mels: int = FALLBACK_N_MELS,
                     fmin: float = 80.0, fmax: float = 8000.0) -> np.ndarray:
     freqs = np.fft.rfftfreq(n_fft, 1.0 / sample_rate)
+    nyquist = sample_rate / 2.0
+    fmax = min(fmax, nyquist)
+    fmin = min(fmin, max(0.0, fmax - 1.0))
     mel_points = np.linspace(_hz_to_mel(np.array([fmin]))[0],
                              _hz_to_mel(np.array([fmax]))[0], n_mels + 2)
     hz_points = _mel_to_hz(mel_points)
-    bins = np.floor((n_fft + 1) * hz_points / sample_rate).astype(int)
+    bins = np.clip(
+        np.floor((n_fft + 1) * hz_points / sample_rate).astype(int),
+        0, len(freqs) - 1)
     bank = np.zeros((n_mels, len(freqs)))
     for m in range(1, n_mels + 1):
         f0, f1, f2 = bins[m - 1], bins[m], bins[m + 1]
@@ -131,9 +136,13 @@ def _mfcc_stats(samples: np.ndarray, sample_rate: int) -> np.ndarray:
     n_fft, hop = 1024, 512
     window = np.hanning(n_fft)
     frames = []
-    for i in range(0, max(1, len(samples) - n_fft), hop):
-        frames.append(np.abs(np.fft.rfft(samples[i:i + n_fft] * window,
-                                         n=n_fft)))
+    for i in range(0, max(1, len(samples) - n_fft + 1), hop):
+        chunk = samples[i:i + n_fft]
+        if len(chunk) < n_fft:
+            padded = np.zeros(n_fft, dtype=np.float64)
+            padded[:len(chunk)] = chunk
+            chunk = padded
+        frames.append(np.abs(np.fft.rfft(chunk * window, n=n_fft)))
     spec = np.asarray(frames, dtype=np.float64)
     if spec.size == 0:
         return np.zeros(24)
@@ -186,7 +195,7 @@ def _select_windows(samples: np.ndarray, sample_rate: int,
                     windows: list[tuple[float, float]] | None,
                     max_seconds: float = FALLBACK_MAX_SECONDS) -> np.ndarray:
     """Concatenate the requested time windows, capped at ``max_seconds``."""
-    if not windows:
+    if windows is None:
         total = int(max_seconds * sample_rate)
         return samples[:total]
     parts: list[np.ndarray] = []
@@ -213,12 +222,28 @@ def _to_16k(samples: np.ndarray, sample_rate: int) -> np.ndarray:
     crude but adequate for an embedding frontend — the same
     approach the pyannote extractor already uses.
     """
+    n_in = len(samples)
+    if n_in == 0 or sample_rate <= 0:
+        return np.zeros(0, dtype=np.float32)
     if sample_rate == ECAPA_SAMPLE_RATE:
-        return samples.astype(np.float32)
-    n_out = int(len(samples) * ECAPA_SAMPLE_RATE / sample_rate)
-    idx = np.linspace(0, len(samples) - 1, n_out)
-    return np.interp(idx, np.arange(len(samples)),
-                     samples.astype(np.float64)).astype(np.float32)
+        return np.asarray(samples, dtype=np.float32)
+    n_out = int(n_in * ECAPA_SAMPLE_RATE / sample_rate)
+    if n_out <= 0:
+        return np.zeros(0, dtype=np.float32)
+    if n_out == 1:
+        return np.array([float(samples[0])], dtype=np.float32)
+    out = np.empty(n_out, dtype=np.float32)
+    scale = (n_in - 1) / (n_out - 1)
+    chunk_size = 65536
+    for start in range(0, n_out, chunk_size):
+        end = min(n_out, start + chunk_size)
+        pos = np.arange(start, end, dtype=np.float64) * scale
+        lo = np.floor(pos).astype(np.int64)
+        hi = np.minimum(lo + 1, n_in - 1)
+        frac = (pos - lo).astype(np.float32)
+        out[start:end] = (samples[lo].astype(np.float32) * (1.0 - frac)
+                          + samples[hi].astype(np.float32) * frac)
+    return out
 
 
 def _normalise(vec: np.ndarray) -> np.ndarray:
@@ -394,15 +419,21 @@ class SpeechBrainEcapaEmbeddingExtractor:
         audio16k = _to_16k(selected, sample_rate)
         chunk = int(ECAPA_CHUNK_SECONDS * ECAPA_SAMPLE_RATE)
         vectors: list[np.ndarray] = []
+        no_grad = getattr(self._torch, "no_grad", None)
         for i in range(0, max(1, len(audio16k)), chunk):
             piece = audio16k[i:i + chunk]
             if len(piece) < int(0.5 * ECAPA_SAMPLE_RATE):
                 continue
             waveform = self._torch.from_numpy(
                 piece.astype(np.float32)).unsqueeze(0)
-            # encode_batch returns [batch, 1, 192]; np.asarray works
-            # on a CPU torch tensor.
-            encoding = classifier.encode_batch(waveform)
+            # encode_batch returns [batch, 1, 192]; detach/cpu before numpy.
+            if no_grad is not None:
+                with no_grad():
+                    encoding = classifier.encode_batch(waveform)
+            else:
+                encoding = classifier.encode_batch(waveform)
+            if hasattr(encoding, "detach"):
+                encoding = encoding.detach().cpu().numpy()
             vectors.append(np.asarray(encoding, dtype=np.float64).ravel())
         if not vectors:
             raise ValueError("No embedding could be extracted from the audio")
@@ -590,9 +621,27 @@ class PyannoteEmbeddingExtractor:
             ) from exc
         logger.info("Loading embedding model %s on CPU …",
                     PYANNOTE_EMBEDDING_MODEL)
+        token = self.token
+        if not token:
+            try:
+                from app.diarization.pyannote_diarize import resolve_hf_token
+                token = resolve_hf_token(None)
+            except Exception:
+                token = None
         try:
-            self._inference = Inference(
-                PYANNOTE_EMBEDDING_MODEL, device=torch.device("cpu"))
+            kwargs: dict = {
+                "window": "whole",
+                "device": torch.device("cpu"),
+            }
+            if token:
+                kwargs["use_auth_token"] = token
+            try:
+                self._inference = Inference(PYANNOTE_EMBEDDING_MODEL, **kwargs)
+            except TypeError:
+                kwargs.pop("use_auth_token", None)
+                if token:
+                    kwargs["token"] = token
+                self._inference = Inference(PYANNOTE_EMBEDDING_MODEL, **kwargs)
         except Exception as exc:
             message = str(exc)
             if "401" in message or "gated" in message.lower() \
@@ -609,20 +658,23 @@ class PyannoteEmbeddingExtractor:
     def extract(self, wav_path: str | Path,
                 windows: list[tuple[float, float]] | None = None
                 ) -> np.ndarray:
+        samples, rate = load_wav_mono(wav_path)
+        return self.extract_samples(samples, rate, windows)
+
+    def extract_samples(self, samples: np.ndarray, sample_rate: int,
+                        windows: list[tuple[float, float]] | None = None
+                        ) -> np.ndarray:
         import torch
 
         inference = self._load()
-        samples, rate = load_wav_mono(wav_path)
+        rate = sample_rate
         selected = _select_windows(samples, rate, windows,
                                    max_seconds=60.0)
         if selected.size < int(0.5 * rate):
             raise ValueError("Need at least 0.5 s of audio for an embedding")
         # Resample to 16 kHz by linear interpolation (pyannote rate).
         if rate != PYANNOTE_EMBEDDING_RATE:
-            n_out = int(len(selected) * PYANNOTE_EMBEDDING_RATE / rate)
-            idx = np.linspace(0, len(selected) - 1, n_out)
-            selected = np.interp(idx, np.arange(len(selected)),
-                                 selected.astype(np.float64)).astype(np.float32)
+            selected = _to_16k(selected, rate)
             rate = PYANNOTE_EMBEDDING_RATE
         chunk = int(PYANNOTE_EMBEDDING_CHUNK_SECONDS * rate)
         vectors: list[np.ndarray] = []

@@ -300,10 +300,10 @@ def main(argv: list[str] | None = None) -> int:
         help="Schedule store file for the scheduling tools "
              "(default: ~/.offair/schedules.json)")
     args = parser.parse_args(argv)
+    config = load_settings()
     if args.output_dir is not None:
-        output_root = args.output_dir
-    else:
-        output_root = load_settings().output_root
+        config.output_root = args.output_dir
+    output_root = config.output_root
     # File logging only: setup_logging() also adds a console handler
     # when stderr exists, which is fine on stdio (stderr is not the
     # MCP wire) and is where a startup failure should be visible.
@@ -312,7 +312,7 @@ def main(argv: list[str] | None = None) -> int:
     setup_logging(output_root)
     try:
         tools = OffAirMCPTools(
-            output_root, schedules_path=args.schedules_file)
+            output_root, schedules_path=args.schedules_file, config=config)
         return run_mcp_server(output_root, tools=tools)
     except RuntimeError as exc:
         # Missing SDK: a plain message on stderr + non-zero exit,

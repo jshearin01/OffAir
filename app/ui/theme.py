@@ -187,19 +187,21 @@ QLabel#autoBadge {{ background-color: {red}; color: #ffffff;
    fill, and every button shows a visible accent focus ring. */
 QPushButton {{ background-color: {surface}; color: {text};
     border: 1px solid {border_strong}; border-radius: {control_radius}px;
-    padding: 9px 16px; font-weight: 500; }}
+    padding: 9px 18px; font-weight: 500; }}
 QPushButton:hover {{ background-color: {surface2};
     border-color: {text3}; }}
 QPushButton:pressed {{ background-color: {surface2}; }}
 QPushButton:focus {{ border: 2px solid {accent}; }}
 QPushButton:checked {{ background-color: {accent_soft};
     border: 1px solid {accent}; color: {accent_soft_text};
-    font-weight: 600; }}
+    font-weight: 500; }}
 QPushButton:disabled {{ color: {text3}; background-color: {surface2};
     border-color: {border}; }}
 /* Slim control rows (calendar): small padding so one row of
-   nav + switcher + filter stays compact. */
-QWidget#slimControls QPushButton, QWidget#slimControls QComboBox {{
+   nav + switcher + filter stays compact without clipping text. */
+QWidget#slimControls QPushButton {{
+    padding: 5px 14px; }}
+QWidget#slimControls QComboBox {{
     padding: 4px 10px; }}
 QPushButton#primaryButton {{ background-color: {primary_bg};
     color: #ffffff; border: none; font-weight: 600; }}
@@ -259,8 +261,11 @@ QPlainTextEdit:disabled, QSpinBox:disabled, QDoubleSpinBox:disabled,
 QDateEdit:disabled, QTimeEdit:disabled, QDateTimeEdit:disabled {{
     color: {text3}; background-color: {surface2}; }}
 QComboBox::drop-down {{ border: none; border-left: 1px solid {border};
-    width: 28px; }}
+    width: 28px; subcontrol-position: top right;
+    subcontrol-origin: padding; }}
 QComboBox::drop-down:hover {{ background-color: {surface2}; }}
+QComboBox::down-arrow {{ width: 12px; height: 12px;
+    {chevron_rule} }}
 QComboBox QAbstractItemView {{ background-color: {surface};
     color: {text}; border: 1px solid {border};
     border-radius: {control_radius}px; padding: 4px;
@@ -285,19 +290,19 @@ QAbstractSpinBox::down-button:disabled {{
 
 /* Checkboxes and radios — custom indicators in the same
    language as the rest of the system: an 18 px rounded box /
-   circle, accent fill when checked (radio: accent dot on a
-   surface disc). No images: the fill is the check. */
+   circle, accent fill + crisp checkmark when checked (radio:
+   accent dot on a surface disc). */
 QCheckBox {{ color: {text}; spacing: 9px; background-color: transparent; }}
 QCheckBox::indicator {{ width: 18px; height: 18px;
     border: 1.5px solid {check_border}; border-radius: {control_radius}px;
     background-color: {surface}; }}
 QCheckBox::indicator:hover {{ border-color: {accent}; }}
 QCheckBox::indicator:checked {{ background-color: {accent};
-    border-color: {accent}; }}
+    border-color: {accent}; {check_rule} }}
 QCheckBox::indicator:disabled {{ border-color: {border};
     background-color: {surface2}; }}
 QCheckBox::indicator:checked:disabled {{ background-color: {text3};
-    border-color: {text3}; }}
+    border-color: {text3}; {check_rule} }}
 QCheckBox:disabled {{ color: {text3}; }}
 QRadioButton {{ color: {text}; spacing: 9px; background-color: transparent; }}
 QRadioButton::indicator {{ width: 18px; height: 18px;
@@ -351,6 +356,8 @@ QStatusBar::item {{ border: none; }}
 /* Cards and structure — rounded, 1px borders, no heavy shadows. */
 QFrame#card {{ background-color: {surface}; border: 1px solid {border};
     border-radius: {card_radius}px; }}
+QFrame#card[today="true"] {{ background-color: {accent_soft};
+    border: 2px solid {accent}; border-radius: {card_radius}px; }}
 
 /* Calendar badges — one recording per badge on the month grid.
    Soft accent fill (same family as the selected list row, not the
@@ -423,6 +430,16 @@ QToolTip {{ background-color: {tooltip_bg}; color: {tooltip_text};
 """
 
 
+def _icon_rule(relative_path: str) -> str:
+    """QSS ``image: url(...)`` rule for a bundled icon, or empty string."""
+    from app.resources import resource_path
+
+    path = resource_path(relative_path)
+    if not path.is_file():
+        return ""
+    return f'image: url("{path.as_posix()}");'
+
+
 def _build(theme: str) -> str:
     tokens = dict(_LIGHT if theme == "light" else _DARK)
     tokens["primary_bg"] = _PRIMARY_BG[theme]
@@ -430,6 +447,10 @@ def _build(theme: str) -> str:
     tokens["card_radius"] = CARD_RADIUS
     tokens["control_radius"] = CONTROL_RADIUS
     tokens["pill_radius"] = PILL_RADIUS
+    tokens["check_rule"] = _icon_rule("assets/checkmark.svg")
+    tokens["chevron_rule"] = _icon_rule(
+        "assets/chevron_down_light.svg"
+        if theme == "light" else "assets/chevron_down_dark.svg")
     return _QSS_TEMPLATE.format(**tokens)
 
 

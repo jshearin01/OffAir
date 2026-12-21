@@ -20,7 +20,9 @@ from __future__ import annotations
 import json
 import logging
 import re
+import threading
 import urllib.request
+import uuid
 from pathlib import Path
 
 from app.model_artifacts import (
@@ -93,6 +95,11 @@ class TinyfixUnavailableError(RuntimeError):
     degrade to deterministic-only cleanup; this is never fatal."""
 
 
+_ASSET_CACHE_LOCK = threading.Lock()
+_TEXT_ASSET_CACHE: dict[Path, tuple[list[str], list[str], list]] = {}
+_ONNX_MODEL_CACHE: dict[tuple[Path, bool], "OnnxModel"] = {}
+
+
 def _download_file(url: str, dest: Path, expected_sha256: str,
                    status_callback=None) -> None:
     """Downloads one file with the certifi CA bundle (sherpa
@@ -102,7 +109,7 @@ def _download_file(url: str, dest: Path, expected_sha256: str,
     sniff + hash) before it atomically replaces ``dest`` — a
     failed download never overwrites a previous good copy.
     """
-    tmp = dest.with_name(dest.name + ".part")
+    tmp = dest.with_name(f".{dest.name}.{uuid.uuid4().hex}.part")
 
     def _report(message: str) -> None:
         if status_callback is not None:
@@ -173,6 +180,32 @@ def _load_text(path: Path) -> list[str]:
     return path.read_text(encoding="utf-8").splitlines()
 
 
+def _cached_text_assets(directory: Path):
+    key = directory.resolve()
+    with _ASSET_CACHE_LOCK:
+        cached = _TEXT_ASSET_CACHE.get(key)
+        if cached is not None:
+            return cached
+        vocab = _load_text(directory / VOCAB_FILE)
+        confusions = _load_text(directory / CONFUSIONS_FILE)
+        words = parse_word_list(
+            (directory / WORDS_FILE).read_text(encoding="utf-8"))
+        cached = (vocab, confusions, words)
+        _TEXT_ASSET_CACHE[key] = cached
+        return cached
+
+
+def _cached_onnx_model(model_path: Path, use_gpu: bool) -> "OnnxModel":
+    key = (model_path.resolve(), bool(use_gpu))
+    with _ASSET_CACHE_LOCK:
+        cached = _ONNX_MODEL_CACHE.get(key)
+        if cached is not None:
+            return cached
+        model = OnnxModel(model_path, use_gpu=use_gpu)
+        _ONNX_MODEL_CACHE[key] = model
+        return model
+
+
 class OnnxModel:
     """Thin onnxruntime wrapper with the exact I/O the engine
     expects: int64 [batch,16] / [batch,4] / [batch,9] in, float32
@@ -212,13 +245,10 @@ class TinyfixChecker:
     def __init__(self, directory: Path, *, mode: str = "careful",
                  model=None, use_gpu: bool = True) -> None:
         directory = Path(directory)
-        vocab = _load_text(directory / VOCAB_FILE)
-        confusions = _load_text(directory / CONFUSIONS_FILE)
-        words = parse_word_list(
-            (directory / WORDS_FILE).read_text(encoding="utf-8"))
+        vocab, confusions, words = _cached_text_assets(directory)
         if model is None:
-            model = OnnxModel(directory / MODEL_FILE,
-                              use_gpu=use_gpu)
+            model = _cached_onnx_model(
+                directory / MODEL_FILE, use_gpu=use_gpu)
         wrong_word = WrongWordChecker(
             model, vocab, confusions,
             settings=WRONG_WORD_MODES[mode])
@@ -227,7 +257,7 @@ class TinyfixChecker:
         # scorer helps choose between candidates, and the lower bar
         # applies because the model has already weighed in.
         weights = WITH_MODEL_WEIGHTS
-        self._fixer = Fixer(words, scorer=wrong_word, weights=weights)
+        self._fixer = Fixer(list(words), scorer=wrong_word, weights=weights)
         self._fixer._weights.min_confidence = SPELLING_MIN_CONFIDENCE
         self._wrong_word = wrong_word
         self._ignored: set[str] = set()

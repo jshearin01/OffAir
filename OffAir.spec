@@ -97,7 +97,12 @@ a = Analysis(
         # runtime by app/resources.py — the exe icon below is the
         # file's icon in Explorer; this entry is what the running
         # app loads for its window/taskbar/dialog icons.
-        + [("assets/offair.ico", "assets")]
+        + [
+            ("assets/offair.ico", "assets"),
+            ("assets/checkmark.svg", "assets"),
+            ("assets/chevron_down_light.svg", "assets"),
+            ("assets/chevron_down_dark.svg", "assets"),
+        ]
         # The docs/ Markdown folder, rendered by the in-app Help tab
         # (app/ui/help_view.py, resolved via
         # app/resources.docs_dir()). A frozen install without it
@@ -132,6 +137,11 @@ a = Analysis(
             "pyaudiowpatch",
             "pycaw",
             "pycaw.pycaw",
+            # Outlook calendar linking (read-only COM via pywin32):
+            "win32com",
+            "win32com.client",
+            "pythoncom",
+            "pywintypes",
             "PyQt6.QtMultimedia",
             "PyQt6.QtWidgets",
             "PyQt6.QtCore",

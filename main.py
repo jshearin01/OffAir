@@ -105,8 +105,10 @@ def smoke_check(config: AppConfig) -> int:
           f"{config.channels} channel(s), chunk {config.chunk_frames} frames")
     _emit(f"Target app  : {config.app_name} {config.process_names}")
     _emit(f"WASAPI      : {pyaudiowpatch_status()}")
-    mics = list_microphones()
-    loops = list_loopback_devices()
+    from app.platform_info import describe_capture_state
+    info = describe_capture_state()
+    mics = info.microphones
+    loops = info.loopback_devices
     _emit(f"Microphones : {len(mics)} found")
     for mic in mics:
         _emit(f"  [{mic.index}] {mic.display_name()}")
@@ -117,11 +119,6 @@ def smoke_check(config: AppConfig) -> int:
     _emit("Teams       : "
           + (f"running (pid {process['pid']}, {process['name']})"
              if process else "not running"))
-    # Honest per-platform capture state (Track 3, app/platform_info.py):
-    # on Linux this names sounddevice/PortAudio and the monitor source,
-    # never the old Windows-only placeholder text.
-    from app.platform_info import describe_capture_state
-    info = describe_capture_state()
     _emit(f"Capture     : {info.backend} — {info.status}")
     if info.detail:
         _emit(f"              {info.detail}")
@@ -157,9 +154,11 @@ def main(argv: list[str] | None = None) -> int:
         # console handler it adds writes to stderr, which is not
         # the MCP wire. --output-dir above is honoured.
         from app.mcp.server import run_mcp_server
+        from app.mcp.tools import OffAirMCPTools
 
         try:
-            return run_mcp_server(config.output_root)
+            tools = OffAirMCPTools(config.output_root, config=config)
+            return run_mcp_server(config.output_root, tools=tools)
         except RuntimeError as exc:
             # Missing `mcp` package: plain stderr message, exit 2.
             _emit(f"offair --mcp: {exc}", error=True)

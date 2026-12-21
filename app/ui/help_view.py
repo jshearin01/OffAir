@@ -136,14 +136,65 @@ def create_help_tab(docs_base: Path | None = None):
     splitter.setStretchFactor(0, 0)
     splitter.setStretchFactor(1, 1)
 
+    from PyQt6.QtGui import QColor, QPalette, QTextCursor
+
+    current_theme = ["light"]
+
+    def _recolor_links(theme: str) -> None:
+        link_hex = "#A5B4FC" if theme == "dark" else "#4F46E5"
+        link_color = QColor(link_hex)
+        pal = doc_browser.palette()
+        pal.setColor(QPalette.ColorRole.Link, link_color)
+        pal.setColor(QPalette.ColorRole.LinkVisited, link_color)
+        doc_browser.setPalette(pal)
+        doc = doc_browser.document()
+        cursor = QTextCursor(doc)
+        block = doc.begin()
+        while block.isValid():
+            it = block.begin()
+            while not it.atEnd():
+                frag = it.fragment()
+                if frag.isValid() and frag.charFormat().isAnchor():
+                    fmt = frag.charFormat()
+                    fmt.setForeground(link_color)
+                    cursor.setPosition(frag.position())
+                    cursor.setPosition(
+                        frag.position() + frag.length(),
+                        QTextCursor.MoveMode.KeepAnchor,
+                    )
+                    cursor.mergeCharFormat(fmt)
+                it += 1
+            block = block.next()
+
+    def _apply_theme(theme: str) -> None:
+        current_theme[0] = theme
+        if theme == "dark":
+            css = (
+                "a { color: #A5B4FC; text-decoration: underline; } "
+                "code { background-color: #2A2A32; color: #E4E4E7; }"
+            )
+        else:
+            css = (
+                "a { color: #4F46E5; text-decoration: underline; } "
+                "code { background-color: #F1EFEA; color: #1C1917; }"
+            )
+        doc_browser.document().setDefaultStyleSheet(css)
+        row = section_list.currentRow()
+        if row >= 0:
+            _show_section(row)
+        else:
+            _recolor_links(theme)
+
     def _show_section(row: int) -> None:
         item = section_list.item(row)
         if item is None:
             return
         filename = item.data(Qt.ItemDataRole.UserRole)
         doc_browser.setMarkdown(render_section(filename, base))
+        _recolor_links(current_theme[0])
 
     section_list.currentRowChanged.connect(_show_section)
+    _apply_theme("light")
     # Select the first section so the tab is never an empty pane.
     section_list.setCurrentRow(0)
 
@@ -151,4 +202,5 @@ def create_help_tab(docs_base: Path | None = None):
     tab.section_list = section_list  # type: ignore[attr-defined]
     tab.doc_browser = doc_browser  # type: ignore[attr-defined]
     tab.docs_base = base  # type: ignore[attr-defined]
+    tab.set_theme = _apply_theme  # type: ignore[attr-defined]
     return tab

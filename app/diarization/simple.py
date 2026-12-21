@@ -104,7 +104,9 @@ def load_wav_mono(path: str | Path) -> tuple[np.ndarray, int]:
     try:
         import soundfile as sf
         data, rate = sf.read(str(path), always_2d=True, dtype="float32")
-        return data.mean(axis=1).astype(np.float32), int(rate)
+        if data.shape[1] == 1:
+            return np.ascontiguousarray(data[:, 0], dtype=np.float32), int(rate)
+        return data.mean(axis=1, dtype=np.float32), int(rate)
     except ImportError:
         pass
     except Exception as exc:  # soundfile present but cannot read it
@@ -134,10 +136,21 @@ def frame_rms(samples: np.ndarray, sample_rate: int,
         return np.zeros(0, dtype=np.float32)
     frame_len = max(1, int(sample_rate * frame_seconds))
     n_frames = int(np.ceil(samples.size / frame_len))
-    padded = np.zeros(n_frames * frame_len, dtype=np.float32)
-    padded[:samples.size] = samples
-    frames = padded.reshape(n_frames, frame_len)
-    return np.sqrt((frames.astype(np.float64) ** 2).mean(axis=1)).astype(np.float32)
+    out = np.empty(n_frames, dtype=np.float32)
+    full_frames = samples.size // frame_len
+    chunk_frames = 4096
+    for start_f in range(0, full_frames, chunk_frames):
+        end_f = min(full_frames, start_f + chunk_frames)
+        block = samples[start_f * frame_len:end_f * frame_len].reshape(
+            end_f - start_f, frame_len).astype(np.float64)
+        out[start_f:end_f] = np.sqrt((block * block).mean(axis=1)).astype(
+            np.float32)
+    if full_frames < n_frames:
+        tail = np.zeros(frame_len, dtype=np.float64)
+        rem = samples[full_frames * frame_len:]
+        tail[:rem.size] = rem
+        out[full_frames] = np.float32(np.sqrt((tail * tail).mean()))
+    return out
 
 
 def mean_rms_in_window(samples: np.ndarray, sample_rate: int,

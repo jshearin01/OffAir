@@ -52,7 +52,12 @@ def build_schedules_view(win) -> QWidget:
     # "No recordings scheduled" is the empty state (see
     # MainWindow._refresh_schedule_list).
     layout.addWidget(win.schedule_list, 1)
-    layout.addWidget(win.schedule_selection_hint_label)
+    list_actions_row = QHBoxLayout()
+    list_actions_row.setSpacing(8)
+    list_actions_row.addWidget(win.schedule_selection_hint_label, 1)
+    list_actions_row.addWidget(win.schedule_cancel_btn)
+    list_actions_row.addWidget(win.schedule_delete_btn)
+    layout.addLayout(list_actions_row)
 
     # The add form: one card, labelled rows, the same widgets the
     # Record-view card used — only the layout is new.
@@ -75,8 +80,6 @@ def build_schedules_view(win) -> QWidget:
     buttons_row.setSpacing(8)
     win.schedule_add_btn.setObjectName("primaryButton")
     buttons_row.addWidget(win.schedule_add_btn)
-    buttons_row.addWidget(win.schedule_cancel_btn)
-    buttons_row.addWidget(win.schedule_delete_btn)
     buttons_row.addStretch(1)
     form_layout.addLayout(buttons_row)
     form_layout.addWidget(win.schedule_hint_label)

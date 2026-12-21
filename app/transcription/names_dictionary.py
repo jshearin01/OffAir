@@ -155,17 +155,24 @@ def build_initial_prompt(
             "spell them exactly as shown: " + ", ".join(terms) + ".")
 
 
+from functools import lru_cache as _lru_cache
+
+
+@_lru_cache(maxsize=512)
 def _correction_pattern(wrong: str) -> "re.Pattern[str]":
     """Whole-word, case-insensitive pattern for a mishearing.
 
-    The key's internal whitespace becomes ``\\s+`` so "Meat Trace"
-    also matches a line-broken "Meat  Trace". ``\\b`` on both ends
-    is what makes the match whole-word: "Marcus" never matches
-    inside "Marcuson" or "Marcusville".
+    Uses ``(?<!\\w)`` / ``(?!\\w)`` boundaries when the term starts/ends
+    with word characters (preserving strict whole-word matching so
+    "Marcus" never matches inside "Marcuson") while also allowing terms
+    that begin or end with punctuation (e.g. ".NET", "C++").
     """
-    parts = [re.escape(part) for part in str(wrong).split()]
-    return re.compile(r"\b" + r"\s+".join(parts) + r"\b",
-                      re.IGNORECASE)
+    stripped = str(wrong).strip()
+    parts = [re.escape(part) for part in stripped.split()]
+    body = r"\s+".join(parts)
+    prefix = r"(?<!\w)" if stripped and (stripped[0].isalnum() or stripped[0] == "_") else r"(?<!\S)"
+    suffix = r"(?!\w)" if stripped and (stripped[-1].isalnum() or stripped[-1] == "_") else r"(?!\S)"
+    return re.compile(prefix + body + suffix, re.IGNORECASE)
 
 
 def apply_corrections(text: str,
@@ -173,15 +180,18 @@ def apply_corrections(text: str,
     """Replace known mishearings with their correct spellings.
 
     Whole-word, case-insensitive matching; the replacement always
-    uses the dictionary's canonical spelling. Returns
+    uses the dictionary's canonical spelling literally (backslashes
+    never treated as regex group references). Returns
     ``(new_text, replacements_made)``.
     """
     if not corrections or not text:
         return text, 0
     total = 0
     for wrong, right in corrections.items():
+        if not str(wrong).strip():
+            continue
         pattern = _correction_pattern(wrong)
-        text, made = pattern.subn(right, text)
+        text, made = pattern.subn(lambda _m, r=right: r, text)
         total += made
     return text, total
 

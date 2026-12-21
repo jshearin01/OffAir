@@ -15,7 +15,10 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
+import tempfile
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -27,6 +30,7 @@ from app.storage.source import (
 )
 
 logger = logging.getLogger("offair.storage")
+_METADATA_LOCK = threading.Lock()
 
 MIC_FILE = "mic.wav"
 SYSTEM_FILE = "system.wav"
@@ -50,7 +54,17 @@ def _now_iso() -> str:
 
 def _write_metadata(session_dir: Path, metadata: dict) -> Path:
     path = session_dir / METADATA_FILE
-    path.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+    payload = json.dumps(metadata, indent=2)
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(session_dir), prefix=f".{METADATA_FILE}.", suffix=".tmp")
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(payload)
+        os.replace(tmp_path, path)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
     return path
 
 
@@ -80,12 +94,15 @@ def create_session(output_root: str | Path, app_name: str = "Teams", *,
     root.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
     base = f"{stamp}_{slugify(app_name)}"
-    session_dir = root / base
     counter = 1
-    while session_dir.exists():
-        counter += 1
-        session_dir = root / f"{base}-{counter:02d}"
-    session_dir.mkdir(parents=True)
+    while True:
+        candidate = root / (base if counter == 1 else f"{base}-{counter:02d}")
+        try:
+            candidate.mkdir(parents=True, exist_ok=False)
+            session_dir = candidate
+            break
+        except FileExistsError:
+            counter += 1
     metadata = {
         "session_id": session_dir.name,
         "app_name": app_name,
@@ -145,11 +162,12 @@ def is_dictation_session(session_dir: str | Path) -> bool:
 
     A ``"solo"`` source alone does not make a session dictation —
     only the flag does. Returns False when the session has no
-    metadata.json.
+    readable metadata.json.
     """
     try:
         metadata = load_metadata(session_dir, backfill=False)
-    except FileNotFoundError:
+    except (FileNotFoundError, json.JSONDecodeError, OSError,
+            UnicodeDecodeError, ValueError):
         return False
     return metadata.get("dictation") is True
 
@@ -172,6 +190,9 @@ def load_metadata(session_dir: str | Path, *,
     if not path.exists():
         raise FileNotFoundError(f"No metadata.json in {session_dir}")
     metadata = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(metadata, dict):
+        raise ValueError(
+            f"metadata.json in {session_dir} must be a JSON object")
     if backfill:
         fields = backfill_source(metadata)
         if fields is not None:
@@ -198,13 +219,15 @@ def set_session_source(session_dir: str | Path, source: str,
     return update_metadata(session_dir, **fields)
 
 
-def update_metadata(session_dir: str | Path, **fields) -> dict:
+def update_metadata(session_dir: str | Path, *, _backfill: bool = True,
+                    **fields) -> dict:
     """Merge ``fields`` into the session's metadata.json and return it."""
     session_dir = Path(session_dir)
-    metadata = load_metadata(session_dir)
-    metadata.update(fields)
-    _write_metadata(session_dir, metadata)
-    return metadata
+    with _METADATA_LOCK:
+        metadata = load_metadata(session_dir, backfill=_backfill)
+        metadata.update(fields)
+        _write_metadata(session_dir, metadata)
+        return metadata
 
 
 def finalize_session(session_dir: str | Path, *,
@@ -335,8 +358,11 @@ def delete_session(session_dir: str | Path, *,
     output_root = session_dir.parent
     index_path = output_root / SEMANTIC_INDEX_FILE
     if index_path.exists():
-        removed = SemanticSearchIndex(output_root).remove_session(
-            session_id)
+        idx = SemanticSearchIndex(output_root)
+        try:
+            removed = idx.remove_session(session_id)
+        finally:
+            idx.close()
         logger.info("Deleted %d search-index row(s) for %s",
                     removed, session_id)
     speakers_path = output_root / SPEAKERS_DB_FILE

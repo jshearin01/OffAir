@@ -141,27 +141,16 @@ def _to_int16_mono(chunk: bytes | np.ndarray, channels: int = 1) -> np.ndarray:
         if np.issubdtype(arr.dtype, np.floating):
             arr = np.clip(arr, -1.0, 1.0)
             arr = (arr * 32767).astype(np.int16)
-        else:
+        elif arr.dtype != np.int16:
             arr = arr.astype(np.int16)
     if channels > 1 and arr.size:
         arr = arr.reshape(-1, channels).mean(axis=1).astype(np.int16)
-    return arr.ravel().astype(np.int16)
+    flat = arr.ravel()
+    return flat if flat.dtype == np.int16 else flat.astype(np.int16)
 
 
 class _StreamingResampler:
-    """Linear-interpolation resampler that keeps its phase across chunks.
-
-    Feed int16 mono samples at ``src_rate``; get int16 mono samples at
-    ``dst_rate``. The fractional output position and the un-consumed
-    input tail are carried between :meth:`push` calls, so a long
-    stream resamples without drift or boundary clicks — resampling
-    each chunk independently would restart the grid every chunk and
-    drift by up to a sample per chunk. Speech-grade, not studio-grade
-    (same trade as ``mixer._resample_linear`` and
-    ``perapp_capture._resample_linear``); good enough for a meeting
-    track. The tail left buffered at any moment is under ~2 input
-    samples (< 0.05 ms), which is dropped at the end of the stream.
-    """
+    """Linear-interpolation resampler that keeps its phase across chunks."""
 
     def __init__(self, src_rate: int, dst_rate: int) -> None:
         self.src_rate = src_rate
@@ -174,7 +163,7 @@ class _StreamingResampler:
         arr = np.asarray(samples, dtype=np.float64).ravel()
         buf = (np.concatenate([self._buf, arr]) if self._buf.size
                else arr)
-        if buf.size < 2:
+        if buf.size < 2 or self._pos > len(buf) - 1:
             self._buf = buf
             return np.zeros(0, dtype=np.int16)
         # Output positions _pos, _pos+step, ... — each needs the sample
@@ -187,7 +176,7 @@ class _StreamingResampler:
         x = self._pos + self._step * np.arange(n_out)
         out = np.interp(x, np.arange(len(buf)), buf).astype(np.int16)
         next_pos = self._pos + n_out * self._step
-        drop = int(next_pos // 1)  # whole input samples fully consumed
+        drop = min(int(next_pos // 1), len(buf))
         self._buf = buf[drop:]
         self._pos = next_pos - drop
         return out
@@ -343,12 +332,13 @@ class WASAPICapture:
         no-op. The queued audio is consumed by the next start() and
         never retained for a later one.
         """
-        if self.state == CaptureState.RECORDING:
-            raise RuntimeError(
-                "Cannot set pre-roll while recording — pre-roll "
-                "only leads a recording that has not started")
-        arr = _to_int16_mono(samples, self.channels)
-        self._preroll_samples = arr if arr.size else None
+        with self._lock:
+            if self.state in (CaptureState.RECORDING, CaptureState.PAUSED):
+                raise RuntimeError(
+                    "Cannot set pre-roll while recording — pre-roll "
+                    "only leads a recording that has not started")
+            arr = _to_int16_mono(samples, 1)
+            self._preroll_samples = arr if arr.size else None
 
     # ------------------------------------------------------------ control ---
     def start(self) -> None:
@@ -359,6 +349,8 @@ class WASAPICapture:
                 raise RuntimeError(f"{self.kind} capture is paused — call resume()")
             if self.chunk_source is None:
                 self._require_hardware()
+            self.error = None
+            self.frames_written = 0
             self._stop_event.clear()
             self._paused.clear()
             self._writer = _IncrementalWavWriter(
@@ -520,8 +512,9 @@ class WASAPICapture:
                 self.level_callback(rms_level(samples))
             except Exception:
                 logger.exception("level_callback failed")
-        if self._writer is not None:
-            self._writer.write(samples)
+        with self._lock:
+            if self._writer is not None:
+                self._writer.write(samples)
 
     def _run(self) -> None:
         try:
@@ -539,13 +532,14 @@ class WASAPICapture:
             else:
                 self._run_hardware()
         except Exception as exc:
-            self.error = str(exc)
-            self.state = CaptureState.ERROR
+            with self._lock:
+                self.error = str(exc)
+                self.state = CaptureState.ERROR
             logger.exception("%s capture failed", self.kind)
         finally:
             # If stop() already finalised, _writer is None — safe to call.
-            if self.state != CaptureState.STOPPED:
-                with self._lock:
+            with self._lock:
+                if self.state != CaptureState.STOPPED:
                     self._finalise()
 
     def _run_hardware(self) -> None:
@@ -966,7 +960,11 @@ class DualCapture:
 
     @property
     def state(self) -> CaptureState:
+        if self.mic.state == CaptureState.ERROR:
+            return CaptureState.ERROR
         if self.system is not None:
+            if self.system.state == CaptureState.ERROR:
+                return CaptureState.ERROR
             if self.system.state == CaptureState.PAUSED:
                 return CaptureState.PAUSED
             return self.system.state
@@ -981,15 +979,8 @@ class DualCapture:
 
 
 def create_dual_capture(session_dir: str | Path, **kwargs) -> DualCapture:
-    """Build the platform-appropriate :class:`DualCapture`.
-
-    Windows → WASAPI :class:`DualCapture`; Linux with sounddevice /
-    PortAudio → :class:`app.audio.linux_capture.LinuxDualCapture`
-    (mic + monitor, or mic-only when no monitor source exists).
-    Raises ``RuntimeError`` with install guidance when no capture
-    backend is available on this machine (e.g. Linux without
-    sounddevice) — the app itself never crashes on import for that.
-    """
+    """Build the platform-appropriate :class:`DualCapture`."""
+    import inspect
     from app.platform_info import describe_capture_state, get_capture_backend
 
     backend = get_capture_backend()
@@ -997,6 +988,13 @@ def create_dual_capture(session_dir: str | Path, **kwargs) -> DualCapture:
         return DualCapture(session_dir, **kwargs)
     if backend == "linux-sounddevice":
         from app.audio.linux_capture import LinuxDualCapture
+        sig = inspect.signature(LinuxDualCapture.__init__)
+        has_var_kw = any(
+            p.kind == inspect.Parameter.VAR_KEYWORD
+            for p in sig.parameters.values())
+        if not has_var_kw:
+            allowed = set(sig.parameters) - {"self", "session_dir"}
+            kwargs = {k: v for k, v in kwargs.items() if k in allowed}
         return LinuxDualCapture(session_dir, **kwargs)
     info = describe_capture_state()
     raise RuntimeError(

@@ -12,7 +12,7 @@ so long app names and subjects fit the narrow day cells.)
 ## Modes
 
 - **Month** — the month grid, 7 columns, Monday-first, one cell
-  per day.
+  per day, with **Today** highlighted.
 - **Work week** — five Monday-to-Friday columns for the week
   containing the anchor date. Never a 7-day week: Saturday and
   Sunday have no column. Day headers show the date ("Mon 30").
@@ -27,16 +27,15 @@ switching modes stays on the same week or day.
 ## What each badge shows
 
 - the recording's **time**,
-- the **app name** it was recorded from (e.g. Teams),
-- the recording **source** (e.g. per-app capture, system-wide
-  loopback, auto-detected),
+- the session's **custom title** (if renamed) or **app name** (e.g. Teams),
+- the recording **source** (e.g. Teams, Zoom, Solo),
 - the **linked Outlook event subject** when the session is linked
   to a calendar event (see [Outlook linking](OUTLOOK_LINKING.md)).
 
-A session with no linked event shows no subject — nothing extra,
-no placeholder. A session whose start time is missing is placed
-by its folder-name date instead; a session with no usable date at
-all is skipped, and a session with a damaged `metadata.json`
+A session with no linked event or custom title shows its app name —
+nothing extra, no placeholder. A session whose start time is missing
+is placed by its folder-name date instead; a session with no usable
+date at all is skipped, and a session with a damaged `metadata.json`
 still shows on its folder-name day.
 
 Badge content is identical in all three modes.

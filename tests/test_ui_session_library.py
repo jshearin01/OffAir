@@ -885,7 +885,8 @@ def test_library_context_menu_selects_row(qapp, tmp_path, monkeypatch):
             win.library_list.item(2))
         win._on_library_context_menu(rect.center())
         assert win.library_list.currentRow() == 2
-        assert FakeMenu.instances[-1].actions == ["Delete session…"]
+        assert FakeMenu.instances[-1].actions == [
+            "Open in Session view", "Star", "Rename…", "Delete session…"]
         assert win.library_delete_btn.isEnabled()
     finally:
         win.close()

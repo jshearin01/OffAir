@@ -245,16 +245,16 @@ class PreRollFeeder:
             stop_event = self._stop_event
             self._threads = {}
             self._stop_event = None
-            if stop_event is not None:
-                stop_event.set()
-            for thread in threads:
-                thread.join(timeout=_STOP_JOIN_TIMEOUT_SECONDS)
-                if thread.is_alive():
-                    logger.warning(
-                        "Pre-roll feeder thread %s did not exit "
-                        "within %.1f s of stop(); leaving it (daemon) "
-                        "rather than blocking the recording start",
-                        thread.name, _STOP_JOIN_TIMEOUT_SECONDS)
+        if stop_event is not None:
+            stop_event.set()
+        for thread in threads:
+            thread.join(timeout=_STOP_JOIN_TIMEOUT_SECONDS)
+            if thread.is_alive():
+                logger.warning(
+                    "Pre-roll feeder thread %s did not exit "
+                    "within %.1f s of stop(); leaving it (daemon) "
+                    "rather than blocking the recording start",
+                    thread.name, _STOP_JOIN_TIMEOUT_SECONDS)
 
     # ---------------------------------------------------------- internals -
     def _resolve_tracks(self) -> list[tuple[str, int | None]]:

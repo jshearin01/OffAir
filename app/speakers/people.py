@@ -51,6 +51,7 @@ class SpeakerSession:
     path: Path
     start_time: str | None = None
     utterance_count: int = 0
+    display_name: str | None = None
 
 
 @dataclass
@@ -111,6 +112,25 @@ def _display_name(label: str | None, names: dict[str, str]) -> str | None:
     return names.get(str(label), str(label))
 
 
+def _session_meta_fields(session_dir: Path) -> tuple[str | None, str | None]:
+    """Return ``(start_time, display_name)`` without mutating metadata."""
+    try:
+        metadata = load_metadata(session_dir, backfill=False)
+    except (FileNotFoundError, ValueError, json.JSONDecodeError, OSError):
+        return None, None
+    start_time = metadata.get("start_time")
+    event = metadata.get("calendar_event")
+    raw_name = (
+        (event.get("subject") if isinstance(event, dict) else None)
+        or metadata.get("custom_name")
+        or metadata.get("display_name")
+    )
+    display_name = (str(raw_name).strip()
+                    if isinstance(raw_name, str) and raw_name.strip()
+                    else None)
+    return start_time, display_name
+
+
 def speaker_sessions(output_root: str | Path, name: str
                      ) -> list[SpeakerSession]:
     """Sessions where ``name`` spoke, newest first.
@@ -131,15 +151,11 @@ def speaker_sessions(output_root: str | Path, name: str
                                       names) or "", name))
         if not count:
             continue
-        try:
-            metadata = load_metadata(session_dir, backfill=False)
-            start_time = metadata.get("start_time")
-        except (FileNotFoundError, ValueError, json.JSONDecodeError,
-                OSError):
-            start_time = None
+        start_time, display_name = _session_meta_fields(session_dir)
         sessions.append(SpeakerSession(
             session_id=session_dir.name, path=session_dir,
-            start_time=start_time, utterance_count=count))
+            start_time=start_time, utterance_count=count,
+            display_name=display_name))
     return sessions
 
 
@@ -169,9 +185,11 @@ def speaker_utterances(output_root: str | Path, name: str
     return utterances
 
 
-def _session_sample(session_dir: Path, name: str) -> SpeakerSample | None:
+def _session_sample(session_dir: Path, name: str,
+                    found=None) -> SpeakerSample | None:
     """Longest matching turn in one session, or None."""
-    found = _session_segments(session_dir)
+    if found is None:
+        found = _session_segments(session_dir)
     if found is None:
         return None
     segments, names = found
@@ -240,16 +258,51 @@ def get_speaker_detail(output_root: str | Path, db, name: str) -> dict:
     data: meetings, utterances, sample, and rename only.
     """
     name = _check_name(name)
-    sessions = speaker_sessions(output_root, name)
-    utterances = speaker_utterances(output_root, name)
-    sample = speaker_sample(output_root, db, name)
+    root = Path(output_root)
     known = False
+    sample: SpeakerSample | None = None
     if db is not None:
         try:
             known = db.get_speaker(name) is not None
         except Exception:  # noqa: BLE001 — a db read failure is not fatal
             logger.warning("Could not check database for %r",
                            name, exc_info=True)
+        try:
+            found_db = find_sample_for_speaker(root, db, name)
+        except Exception:  # noqa: BLE001 — fall back to the archive scan
+            logger.warning("Database sample lookup failed for %r",
+                           name, exc_info=True)
+            found_db = None
+        if found_db is not None:
+            audio, start, end, session_id = found_db
+            sample = SpeakerSample(audio_path=audio, start=start, end=end,
+                                   session_id=session_id)
+    sessions: list[SpeakerSession] = []
+    utterances: list[Utterance] = []
+    for session_dir in list_sessions(root):
+        found = _session_segments(session_dir)
+        if found is None:
+            continue
+        segments, names = found
+        session_utts: list[Utterance] = []
+        for seg in segments:
+            display = _display_name(getattr(seg, "speaker", None), names)
+            if display is None or not _matches(display, name):
+                continue
+            session_utts.append(Utterance(
+                session_id=session_dir.name, path=session_dir,
+                start=float(seg.start), end=float(seg.end),
+                text=seg.text, speaker=display))
+        if not session_utts:
+            continue
+        start_time, display_name = _session_meta_fields(session_dir)
+        sessions.append(SpeakerSession(
+            session_id=session_dir.name, path=session_dir,
+            start_time=start_time, utterance_count=len(session_utts),
+            display_name=display_name))
+        utterances.extend(session_utts)
+        if sample is None:
+            sample = _session_sample(session_dir, name, found=found)
     return {
         "name": name,
         "known_in_database": known,
@@ -257,6 +310,7 @@ def get_speaker_detail(output_root: str | Path, db, name: str) -> dict:
             "session_id": s.session_id,
             "path": str(s.path),
             "start_time": s.start_time,
+            "display_name": s.display_name,
             "utterance_count": s.utterance_count,
         } for s in sessions],
         "utterances": [{

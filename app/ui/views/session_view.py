@@ -92,11 +92,17 @@ def build_session_view(win) -> QWidget:
     view_label.setObjectName("fieldLabel")
     view_row.addWidget(view_label)
     view_row.addWidget(win.transcript_view_combo, 1)
-    view_row.addWidget(win.reclean_btn)
-    view_row.addWidget(win.polish_btn)
-    view_row.addWidget(win.enterprise_btn)
-    view_row.addWidget(win.enterprise_cancel_btn)
+    view_row.addWidget(win.copy_transcript_btn)
+    view_row.addWidget(win.stop_playback_btn)
     layout.addLayout(view_row)
+    cleanup_row = QHBoxLayout()
+    cleanup_row.setSpacing(8)
+    cleanup_row.addWidget(win.reclean_btn)
+    cleanup_row.addWidget(win.polish_btn)
+    cleanup_row.addWidget(win.enterprise_btn)
+    cleanup_row.addWidget(win.enterprise_cancel_btn)
+    cleanup_row.addStretch(1)
+    layout.addLayout(cleanup_row)
     waveform_title = QLabel("Waveform — click to hear that moment")
     waveform_title.setObjectName("fieldLabel")
     layout.addWidget(waveform_title)
@@ -128,7 +134,10 @@ def build_session_view(win) -> QWidget:
     layout.addWidget(bookmarks_title)
     layout.addWidget(win.bookmarks_list)
     bookmarks_row = QHBoxLayout()
+    bookmarks_row.setSpacing(8)
     bookmarks_row.addWidget(win.add_bookmark_btn)
+    bookmarks_row.addWidget(win.delete_bookmark_btn)
+    bookmarks_row.addStretch(1)
     layout.addLayout(bookmarks_row)
     bookmarks_hint = QLabel(
         "Add bookmark marks the moment now playing, the selected "
@@ -201,7 +210,7 @@ def build_session_view(win) -> QWidget:
     diarize_layout.addWidget(win.diarize_label)
     layout.addWidget(diarize_group)
 
-    export_group = QGroupBox("Export & local LLM")
+    export_group = QGroupBox("Export && local LLM")
     export_layout = QVBoxLayout(export_group)
     export_layout.addWidget(win.export_btn)
     export_layout.addWidget(win.export_label)
@@ -213,4 +222,5 @@ def build_session_view(win) -> QWidget:
     scroll = QScrollArea()
     scroll.setWidgetResizable(True)
     scroll.setWidget(content)
+    win._session_scroll = scroll
     return scroll

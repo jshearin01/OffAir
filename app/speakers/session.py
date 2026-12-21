@@ -119,6 +119,7 @@ from app.diarization.names import (
     save_speaker_names,
 )
 from app.diarization.session import reapply_names
+from app.diarization.simple import load_wav_mono
 from app.speakers.database import SpeakerDatabase
 from app.speakers.embeddings import get_default_extractor
 from app.speakers.matching import (
@@ -247,12 +248,29 @@ def _learnable_clusters(session_dir: Path,
     return dict(clusters), []
 
 
+def _extract_audio(audio_path: Path, windows: list[tuple[float, float]],
+                   extractor,
+                   audio_cache: dict[Path, tuple[np.ndarray, int]] | None = None
+                   ) -> np.ndarray:
+    """Extract an embedding, reusing cached WAV samples when supported."""
+    if audio_cache is not None and hasattr(extractor, "extract_samples"):
+        cached = audio_cache.get(audio_path)
+        if cached is None:
+            cached = load_wav_mono(audio_path)
+            audio_cache[audio_path] = cached
+        samples, rate = cached
+        return extractor.extract_samples(samples, rate, windows=windows)
+    return extractor.extract(audio_path, windows=windows)
+
+
 def _cluster_embedding(session_dir: Path, label: str,
                        windows: list[tuple[float, float]],
-                       extractor) -> tuple[np.ndarray, float]:
+                       extractor,
+                       audio_cache: dict[Path, tuple[np.ndarray, int]] | None = None
+                       ) -> tuple[np.ndarray, float]:
     """Embedding for one cluster + how many seconds of audio it used."""
     audio_path = _audio_path_for_label(session_dir, label)
-    embedding = extractor.extract(audio_path, windows=windows)
+    embedding = _extract_audio(audio_path, windows, extractor, audio_cache)
     seconds = sum(end - start for start, end in windows)
     return embedding, seconds
 
@@ -276,11 +294,13 @@ def learn_from_session(session_dir: str | Path, db: SpeakerDatabase, *,
     names = load_speaker_names(session_dir)
     clusters, _skipped = _learnable_clusters(session_dir,
                                              _clusters(session_dir))
+    audio_cache: dict[Path, tuple[np.ndarray, int]] = {}
     learned: dict[str, dict] = {}
     for label, windows in clusters.items():
         assessment = evaluate_cluster_cleanliness(
             session_dir, label, windows, extractor,
-            enforce_minimum_clean_audio=False)
+            enforce_minimum_clean_audio=False,
+            audio_cache=audio_cache)
         if assessment.mixed:
             logger.warning(
                 "Skipping %s in %s: mixed cluster (%s) — not learned",
@@ -304,7 +324,8 @@ def learn_from_session(session_dir: str | Path, db: SpeakerDatabase, *,
 
 def suggest_for_session(session_dir: str | Path, db: SpeakerDatabase, *,
                         extractor=None,
-                        threshold: float | None = None
+                        threshold: float | None = None,
+                        _audio_cache: dict[Path, tuple[np.ndarray, int]] | None = None
                         ) -> list[ClusterSuggestion]:
     """Suggest a known name for each label cluster in a session.
 
@@ -319,11 +340,13 @@ def suggest_for_session(session_dir: str | Path, db: SpeakerDatabase, *,
     extractor = extractor or get_default_extractor()
     clusters, _skipped = _learnable_clusters(session_dir,
                                              _clusters(session_dir))
+    audio_cache = _audio_cache if _audio_cache is not None else {}
     suggestions: list[ClusterSuggestion] = []
     for label, windows in clusters.items():
         try:
             embedding, seconds = _cluster_embedding(
-                session_dir, label, windows, extractor)
+                session_dir, label, windows, extractor,
+                audio_cache=audio_cache)
         except ValueError as exc:
             logger.warning("Skipping %s in %s: %s", label,
                            session_dir.name, exc)
@@ -557,8 +580,25 @@ def _diarization_turns(session_dir: Path
     return out or None
 
 
+def _merge_intervals(intervals: list[tuple[float, float]]
+                     ) -> list[tuple[float, float]]:
+    if not intervals:
+        return []
+    ordered = sorted(intervals)
+    merged: list[tuple[float, float]] = [ordered[0]]
+    for start, end in ordered[1:]:
+        prev_start, prev_end = merged[-1]
+        if start <= prev_end:
+            merged[-1] = (prev_start, max(prev_end, end))
+        else:
+            merged.append((start, end))
+    return merged
+
+
 def _clean_windows(session_dir: Path, label: str,
-                   windows: list[tuple[float, float]]
+                   windows: list[tuple[float, float]],
+                   turns: list[tuple[float, float, str]] | None = None,
+                   _turns_loaded: bool = False
                    ) -> tuple[list[tuple[float, float]], float, float]:
     """Windows of ``label`` that are clean (see module docstring).
 
@@ -568,9 +608,13 @@ def _clean_windows(session_dir: Path, label: str,
     session has no turns, every window is clean.
     """
     total = sum(end - start for start, end in windows)
-    turns = _diarization_turns(session_dir)
+    if not _turns_loaded:
+        turns = _diarization_turns(session_dir)
     if turns is None:
         return list(windows), total, total
+    own_turns = _merge_intervals(
+        [(t_start, t_end) for t_start, t_end, t_label in turns
+         if t_label == label and t_end > t_start])
     clean: list[tuple[float, float]] = []
     clean_seconds = 0.0
     for start, end in windows:
@@ -578,8 +622,7 @@ def _clean_windows(session_dir: Path, label: str,
         if duration <= 0:
             continue
         own = sum(max(0.0, min(end, t_end) - max(start, t_start))
-                  for t_start, t_end, t_label in turns
-                  if t_label == label)
+                  for t_start, t_end in own_turns)
         if own / duration >= AUTO_BOUNDARY_COVERAGE:
             clean.append((start, end))
             clean_seconds += duration
@@ -645,7 +688,10 @@ class ClusterCleanliness:
 def evaluate_cluster_cleanliness(
         session_dir: Path, label: str,
         windows: list[tuple[float, float]], extractor, *,
-        enforce_minimum_clean_audio: bool = True) -> ClusterCleanliness:
+        enforce_minimum_clean_audio: bool = True,
+        audio_cache: dict[Path, tuple[np.ndarray, int]] | None = None,
+        turns: list[tuple[float, float, str]] | None = None,
+        _turns_loaded: bool = False) -> ClusterCleanliness:
     """Run the shared clean-cluster guard on one cluster.
 
     Every learn path calls this one function, so a mixed cluster
@@ -671,7 +717,7 @@ def evaluate_cluster_cleanliness(
     the embedding extracted from the clean windows only.
     """
     clean, clean_seconds, total_seconds = _clean_windows(
-        session_dir, label, windows)
+        session_dir, label, windows, turns=turns, _turns_loaded=_turns_loaded)
     passes_fraction = (total_seconds <= 0 or clean_seconds / total_seconds
                        >= AUTO_MIN_CLEAN_FRACTION)
     passes_minimum = clean_seconds >= AUTO_MIN_CLEAN_SECONDS
@@ -694,6 +740,7 @@ def evaluate_cluster_cleanliness(
             passes_minimum_clean_audio=False,
             passes_clean_fraction=True)
     audio_path = _audio_path_for_label(session_dir, label)
+    local_cache = audio_cache if audio_cache is not None else {}
     half_cosine: float | None = None
     passes_consistency = True
     first, second = _split_halves(clean)
@@ -702,8 +749,8 @@ def evaluate_cluster_cleanliness(
     if (first_seconds >= AUTO_HALF_MIN_SECONDS
             and second_seconds >= AUTO_HALF_MIN_SECONDS):
         try:
-            emb_first = extractor.extract(audio_path, windows=first)
-            emb_second = extractor.extract(audio_path, windows=second)
+            emb_first = _extract_audio(audio_path, first, extractor, local_cache)
+            emb_second = _extract_audio(audio_path, second, extractor, local_cache)
         except ValueError as exc:
             return ClusterCleanliness(
                 label=label, clean_windows=clean,
@@ -723,7 +770,8 @@ def evaluate_cluster_cleanliness(
                 passes_minimum_clean_audio=passes_minimum,
                 passes_clean_fraction=True, passes_consistency=False)
     try:
-        clean_embedding = extractor.extract(audio_path, windows=clean)
+        clean_embedding = _extract_audio(
+            audio_path, clean, extractor, local_cache)
     except ValueError as exc:
         return ClusterCleanliness(
             label=label, clean_windows=clean,
@@ -772,7 +820,7 @@ def _next_unnamed_name(db: SpeakerDatabase) -> str:
 
 def _apply_identity(session_dir: Path, db: SpeakerDatabase, label: str,
                     name: str, embedding: np.ndarray, *,
-                    backend: str) -> None:
+                    backend: str, reapply: bool = True) -> None:
     """Learn ``embedding`` under ``name`` and rename ``label`` to it here.
 
     The sample joins the speaker's stored mean, the label is
@@ -782,7 +830,8 @@ def _apply_identity(session_dir: Path, db: SpeakerDatabase, label: str,
     db_confirm(db, name, embedding, backend=backend,
                source_session=session_dir.name, source_label=label)
     rename_in_session(session_dir, label, name)
-    reapply_names(session_dir)
+    if reapply:
+        reapply_names(session_dir)
 
 
 def auto_identify_session(session_dir: str | Path, db: SpeakerDatabase, *,
@@ -827,13 +876,17 @@ def auto_identify_session(session_dir: str | Path, db: SpeakerDatabase, *,
     backend = extractor.backend
     match_threshold = (threshold if threshold is not None
                        else threshold_for_backend(backend))
+    audio_cache: dict[Path, tuple[np.ndarray, int]] = {}
     if suggestions is None:
         suggestions = suggest_for_session(
-            session_dir, db, extractor=extractor, threshold=threshold)
+            session_dir, db, extractor=extractor, threshold=threshold,
+            _audio_cache=audio_cache)
     clusters = _clusters(session_dir)
+    turns = _diarization_turns(session_dir)
     actions: dict[str, list[dict]] = {
         "applied": [], "enrolled": [], "left_unknown": []}
     entries: list[dict] = []
+    needs_reapply = False
     for suggestion in suggestions:
         label = suggestion.label
         entry = suggestion.to_dict()
@@ -844,7 +897,9 @@ def auto_identify_session(session_dir: str | Path, db: SpeakerDatabase, *,
         # Unknown; no embedding is extracted past the failure.
         assessment = evaluate_cluster_cleanliness(
             session_dir, label, windows, extractor,
-            enforce_minimum_clean_audio=True)
+            enforce_minimum_clean_audio=True,
+            audio_cache=audio_cache,
+            turns=turns, _turns_loaded=True)
         clean_seconds = assessment.clean_seconds
         total_seconds = assessment.total_seconds
         if assessment.reason == "too_little_clean_audio":
@@ -887,7 +942,14 @@ def auto_identify_session(session_dir: str | Path, db: SpeakerDatabase, *,
             if clean_match.margin >= AUTO_APPLY_MIN_MARGIN:
                 _apply_identity(session_dir, db, label,
                                 clean_match.suggested_name, clean_embedding,
-                                backend=backend)
+                                backend=backend, reapply=False)
+                needs_reapply = True
+                entry["suggested_name"] = clean_match.suggested_name
+                entry["confidence"] = round(clean_match.confidence, 3)
+                entry["best_name"] = clean_match.best_name
+                entry["best_score"] = round(clean_match.best_score, 3)
+                entry["margin"] = round(clean_match.margin, 3)
+                entry["unknown"] = False
                 entry["auto_action"] = "applied"
                 entry["auto_detail"] = (
                     f"Matched {clean_match.suggested_name} on clean audio "
@@ -915,7 +977,9 @@ def auto_identify_session(session_dir: str | Path, db: SpeakerDatabase, *,
             name, clean_embedding, backend=backend,
             source_session=session_dir.name, source_label=label)
         rename_in_session(session_dir, label, name)
-        reapply_names(session_dir)
+        needs_reapply = True
+        entry["suggested_name"] = name
+        entry["unknown"] = False
         entry["auto_action"] = "enrolled"
         entry["auto_detail"] = (
             f"New unnamed identity {name} "
@@ -923,6 +987,8 @@ def auto_identify_session(session_dir: str | Path, db: SpeakerDatabase, *,
         actions["enrolled"].append(
             {"label": label, "name": name, "speaker_id": speaker_id})
         entries.append(entry)
+    if needs_reapply:
+        reapply_names(session_dir)
     path = Path(session_dir) / SUGGESTIONS_FILE
     path.write_text(json.dumps({"version": 1, "suggestions": entries},
                                indent=2), encoding="utf-8")
@@ -983,7 +1049,7 @@ def rename_identity(db: SpeakerDatabase, output_root: str | Path,
                 names = {label: (new_name if name == old_name else name)
                          for label, name in names.items()}
                 touched = True
-            elif old_name in labels:
+            if old_name in labels and old_name not in names:
                 names[old_name] = new_name
                 touched = True
             if not touched:

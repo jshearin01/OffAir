@@ -40,13 +40,29 @@ def qapp():
     yield app
 
 
+import wave
+
+
+def _write_audio_fixture(dest: Path) -> None:
+    if FIXTURE_WAV.exists():
+        shutil.copyfile(FIXTURE_WAV, dest)
+        return
+    sr = 16000
+    samples = np.zeros(sr * 40, dtype=np.int16)
+    with wave.open(str(dest), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(samples.tobytes())
+
+
 def _make_session(root: Path, name: str, *, with_audio: bool = True) -> Path:
     session = root / name
     session.mkdir(parents=True)
     (session / "transcript.json").write_text(
         json.dumps({"segments": SEGMENTS}), encoding="utf-8")
     if with_audio:
-        shutil.copyfile(FIXTURE_WAV, session / "combined.wav")
+        _write_audio_fixture(session / "combined.wav")
     return session
 
 

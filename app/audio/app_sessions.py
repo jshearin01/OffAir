@@ -130,8 +130,9 @@ def display_name_for_exe(exe_name: str,
     the most accurate label. Otherwise the known-app map /
     prettified exe name is used.
     """
-    if session_display_name and session_display_name.strip():
-        return session_display_name.strip()
+    cleaned = (session_display_name or "").strip()
+    if cleaned and not cleaned.startswith("@"):
+        return cleaned
     return prettify_exe_name(exe_name)
 
 

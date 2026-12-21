@@ -1,0 +1,94 @@
+name: Build Windows Release Installer
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to attach installer to (e.g. v1.0.9)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install runtime dependencies and PyInstaller
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Build OffAir onedir bundle with PyInstaller
+        shell: pwsh
+        run: |
+          pyinstaller --noconfirm OffAir.spec
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path "dist\OffAir\OffAir.exe")) {
+            Write-Error "dist\OffAir\OffAir.exe was not produced"
+            exit 1
+          }
+
+      - name: Run frozen smoke test
+        shell: pwsh
+        run: |
+          & ".\dist\OffAir\OffAir.exe" --no-gui --list-devices
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Ensure Inno Setup 6 is available
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          if (-not (Test-Path $iscc)) {
+            Write-Error "ISCC.exe not found after install"
+            exit 1
+          }
+
+      - name: Build Inno Setup installer
+        shell: pwsh
+        run: |
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" OffAir.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem installer\OffAir-Setup-*.exe
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OffAir-Windows-Installer
+          path: installer/OffAir-Setup-*.exe
+
+      - name: Attach installer to GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          $exe = (Get-ChildItem installer\OffAir-Setup-*.exe | Select-Object -First 1).FullName
+          if (-not $exe) {
+            Write-Error "No installer exe found"
+            exit 1
+          }
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag $exe --title "OffAir $($tag.TrimStart('v'))" --generate-notes
+          } else {
+            gh release upload $tag $exe --clobber
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

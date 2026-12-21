@@ -717,7 +717,19 @@ def test_low_disk_warning_is_non_modal(qapp, tmp_path, monkeypatch):
     # 1 GiB threshold, so the dialog could never be dismissed and
     # the suite wedged at the first auto-record test. The box must
     # be non-modal: the warning shows, the recording runs on.
+    import app.ui.main_window as mw_mod
     from app.audio.capture import CaptureState
+    from app.storage.retention import DiskStatus
+    monkeypatch.setattr(
+        mw_mod, "disk_status",
+        lambda path, threshold_bytes=None: DiskStatus(
+            path=str(path),
+            total_bytes=512 * 1024 * 1024,
+            used_bytes=384 * 1024 * 1024,
+            free_bytes=128 * 1024 * 1024,
+            threshold_bytes=threshold_bytes or 1024 ** 3,
+        ),
+    )
     win = _make_window(qapp, tmp_path, monkeypatch, auto_detect=True)
     try:
         win._auto_bridge.meeting_started.emit()

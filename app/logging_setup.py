@@ -19,7 +19,9 @@ where the crash dialog points the user.
 from __future__ import annotations
 
 import logging
+import os
 import sys
+import threading
 import traceback
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -69,9 +71,11 @@ def setup_logging(output_root: Path | str | None = None,
         root = Path(output_root)
         try:
             root.mkdir(parents=True, exist_ok=True)
-            log_file = root / _LOG_FILE_NAME
+            log_file = (root / _LOG_FILE_NAME).resolve()
+            target_abs = os.path.abspath(str(log_file))
             if not any(isinstance(h, RotatingFileHandler)
-                       and getattr(h, "baseFilename", "") == str(log_file)
+                       and os.path.abspath(getattr(h, "baseFilename", ""))
+                       == target_abs
                        for h in logger.handlers):
                 file_handler = RotatingFileHandler(
                     log_file, maxBytes=LOG_MAX_BYTES,
@@ -126,5 +130,20 @@ def install_exception_hook(log_path: str | Path | None = None,
         if issubclass(exc_type, KeyboardInterrupt):
             previous_hook(exc_type, exc_value, tb)
 
+    def _thread_hook(args: threading.ExceptHookArgs) -> None:
+        if args.exc_type is SystemExit:
+            return
+        report = format_crash_report(
+            args.exc_type, args.exc_value, args.exc_traceback)
+        thread_name = getattr(args.thread, "name", "unknown")
+        logger.critical(
+            "Uncaught exception in thread %s:\n%s", thread_name, report)
+        for handler in logger.handlers:
+            try:
+                handler.flush()
+            except Exception:  # noqa: BLE001
+                pass
+
     sys.excepthook = _hook
+    threading.excepthook = _thread_hook
     return previous_hook

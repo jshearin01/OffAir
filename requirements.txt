@@ -54,7 +54,7 @@ faster-whisper>=1.1
 # PyAV removed in v15 — with av>=15 every transcribe() call fails with
 # TypeError. Pin to the last known-good major line (13.x installs a
 # wheel here; 14.4.0 tried to build from source and failed on this VM).
-av>=11,<15
+av>=11,<14
 # Phase 3 — full diarization (CPU-only). pyannote.audio pulls in torch
 # (CPU wheel) and is a large install (~1 GB with models cached later);
 # it is ONLY needed for full multi-speaker diarization. The simple

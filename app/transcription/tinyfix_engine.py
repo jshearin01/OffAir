@@ -484,12 +484,14 @@ class Fixer:
         lower = word.lower()
         max_edits = 1 if len(lower) <= 4 else 2
         ranked = []
+        total = max(1, self._total_count)
         for match in self._trie.search(lower, max_edits):
             entry = self._words[match.index]
+            count = max(1, entry.count)
             ranked.append(Candidate(
                 word=entry.word,
                 cost=typo_cost(lower, entry.word),
-                log_frequency=math.log(entry.count / self._total_count)))
+                log_frequency=math.log(count / total)))
         ranked.sort(key=lambda c: c.log_frequency - c.cost, reverse=True)
         ranked = ranked[:self._max_candidates]
         if self._scorer is None or not ranked:

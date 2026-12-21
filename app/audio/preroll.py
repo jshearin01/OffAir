@@ -130,29 +130,39 @@ class PreRollBuffer:
             chunks = list(self._chunks[track])
         if not chunks:
             return np.zeros(0, dtype=np.int16)
-        return np.concatenate(chunks).astype(np.int16, copy=True)
+        if len(chunks) == 1:
+            return chunks[0].copy()
+        return np.concatenate(chunks)
 
     def drain(self, track: str) -> np.ndarray:
-        """Snapshot ``track`` and clear it (one-shot handoff)."""
-        samples = self.snapshot(track)
+        """Snapshot ``track`` and clear it atomically (one-shot handoff)."""
         with self._lock:
-            if track in self._chunks:
-                self._chunks[track].clear()
-                self._counts[track] = 0
-        return samples
+            if track not in self._chunks:
+                raise ValueError(
+                    f"unknown pre-roll track {track!r}; "
+                    f"expected one of {list(self.tracks)}")
+            chunks = list(self._chunks[track])
+            self._chunks[track].clear()
+            self._counts[track] = 0
+        if not chunks:
+            return np.zeros(0, dtype=np.int16)
+        if len(chunks) == 1:
+            return chunks[0].copy()
+        return np.concatenate(chunks)
 
     def drain_all(self) -> dict[str, np.ndarray]:
-        """Snapshot every track that has audio, and clear the buffer.
-
-        Returns ``{track: samples}`` for tracks with at least one
-        buffered sample; empty tracks are omitted, so an empty buffer
-        drains to ``{}``. This is the handoff shape
-        :meth:`app.audio.capture.DualCapture.start` accepts as
-        ``preroll_samples``.
-        """
+        """Snapshot every track that has audio and clear all tracks atomically."""
+        with self._lock:
+            by_track = {}
+            for track in self.tracks:
+                chunks = list(self._chunks[track])
+                self._chunks[track].clear()
+                self._counts[track] = 0
+                if chunks:
+                    by_track[track] = chunks
         result: dict[str, np.ndarray] = {}
-        for track in self.tracks:
-            samples = self.drain(track)
+        for track, chunks in by_track.items():
+            samples = chunks[0].copy() if len(chunks) == 1 else np.concatenate(chunks)
             if samples.size:
                 result[track] = samples
         return result

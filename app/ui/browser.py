@@ -220,7 +220,7 @@ if QT_AVAILABLE:
                 Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
             self.session_list.itemClicked.connect(self._on_session_clicked)
             self.session_list.itemSelectionChanged.connect(
-                self._update_open_button)
+                self._on_selection_changed)
             self.session_list.itemDoubleClicked.connect(
                 self._on_open_in_main_window)
             left_layout.addWidget(self.session_list)
@@ -313,8 +313,10 @@ if QT_AVAILABLE:
                     else:
                         line_width += word_width
             # 16 px item padding (QSS) + one line per wrapped line +
-            # two spare lines (see the docstring).
-            return 16 + (lines + 2) * fm.lineSpacing()
+            # two spare lines (with a 17 px line-height floor so
+            # compact offscreen fonts still get generous room).
+            line_height = max(17, fm.lineSpacing())
+            return 16 + (lines + 2) * line_height
 
         def _relayout_session_rows(self) -> None:
             """Apply :meth:`_row_height_for` to every session row."""
@@ -334,9 +336,8 @@ if QT_AVAILABLE:
             return self.speaker_combo.currentData()
 
         def _format_row(self, summary: SessionSummary) -> str:
-            """A session row: starred sessions carry a star prefix."""
-            text = format_session_line(summary)
-            return f"★ {text}" if summary.pinned else text
+            """A session row (``library_row_lines`` already prefixes ``★ `` when starred)."""
+            return format_session_line(summary)
 
         def _source_status_note(self) -> str:
             """``" — source: Teams"`` when a filter is active, else ""."""
@@ -345,16 +346,17 @@ if QT_AVAILABLE:
                 return ""
             return f" — source: {SOURCE_LABELS.get(selected, selected)}"
 
-        def _refresh_source_options(self) -> None:
-            """Rebuild the filter dropdown from the library's sources.
-
-            Only sources that actually occur are offered (plus
-            "All sources"). The current pick is kept when it is
-            still present; otherwise the filter resets to All
-            instead of silently filtering to nothing.
-            """
+        def _refresh_source_options(
+                self, all_summaries: list[SessionSummary] | None = None
+                ) -> None:
+            """Rebuild the filter dropdown from the library's sources."""
             previous = self._selected_source()
-            options = list_sources(Path(self.config.output_root))
+            if all_summaries is not None:
+                present = {s.source for s in all_summaries if s.source}
+                options = [s for s in SOURCE_LABELS if s in present]
+                options.extend(sorted(present - set(SOURCE_LABELS)))
+            else:
+                options = list_sources(Path(self.config.output_root))
             self.source_combo.blockSignals(True)
             try:
                 self.source_combo.clear()
@@ -368,22 +370,19 @@ if QT_AVAILABLE:
             finally:
                 self.source_combo.blockSignals(False)
 
-        def _refresh_speaker_options(self) -> None:
-            """Rebuild the speaker filter from the library's speakers.
-
-            Only speakers who spoke in at least one session are
-            offered (plus "All speakers"). The current pick is
-            kept when it is still present; otherwise the filter
-            resets to All instead of silently filtering to nothing.
-            """
+        def _refresh_speaker_options(
+                self, all_summaries: list[SessionSummary] | None = None
+                ) -> None:
+            """Rebuild the speaker filter from the library's speakers."""
             previous = self._selected_speaker()
-            try:
-                summaries = list_session_summaries(
-                    Path(self.config.output_root))
-            except Exception:  # noqa: BLE001 — filter must not break
-                summaries = []
+            if all_summaries is None:
+                try:
+                    all_summaries = list_session_summaries(
+                        Path(self.config.output_root))
+                except Exception:  # noqa: BLE001 — filter must not break
+                    all_summaries = []
             speakers: list[str] = []
-            for summary in summaries:
+            for summary in all_summaries:
                 for name in summary.speakers:
                     if name not in speakers:
                         speakers.append(name)
@@ -399,11 +398,28 @@ if QT_AVAILABLE:
             finally:
                 self.speaker_combo.blockSignals(False)
 
+        @staticmethod
+        def _filter_summaries(
+                summaries: list[SessionSummary],
+                selected_source: str | None,
+                selected_speaker: str | None) -> list[SessionSummary]:
+            wanted = (selected_speaker or "").strip().lower()
+            return [
+                s for s in summaries
+                if (selected_source is None or s.source == selected_source)
+                and (not wanted or any(
+                    name.strip().lower() == wanted for name in s.speakers))
+            ]
+
         def _refresh(self, query: str = "") -> None:
             root = Path(self.config.output_root)
             mode = self.mode_combo.currentData() or DEFAULT_SEARCH_MODE
-            self._refresh_source_options()
-            self._refresh_speaker_options()
+            try:
+                all_summaries = list_session_summaries(root)
+            except Exception:  # noqa: BLE001
+                all_summaries = []
+            self._refresh_source_options(all_summaries)
+            self._refresh_speaker_options(all_summaries)
             selected_source = self._selected_source()
             selected_speaker = self._selected_speaker()
             self._summaries = []
@@ -413,9 +429,8 @@ if QT_AVAILABLE:
             self.transcript_view.setPlainText(
                 "Select a recording on the left to read what was said.")
             if not query:
-                self._summaries = list_session_summaries(
-                    root, source=selected_source,
-                    speaker=selected_speaker)
+                self._summaries = self._filter_summaries(
+                    all_summaries, selected_source, selected_speaker)
                 self._row_summaries = list(self._summaries)
                 for summary in self._summaries:
                     self.session_list.addItem(self._format_row(summary))
@@ -425,13 +440,19 @@ if QT_AVAILABLE:
                         f"{count} recording"
                         f"{'' if count == 1 else 's'}"
                         f"{self._source_status_note()}")
+                elif selected_speaker is not None:
+                    self.status_label.setText(
+                        f"No recordings with {selected_speaker}"
+                        f"{self._source_status_note()}.")
+                elif selected_source is not None:
+                    self.status_label.setText(
+                        f"No {SOURCE_LABELS.get(selected_source, '')} "
+                        "recordings yet.")
                 else:
                     self.status_label.setText(
                         "No recordings yet — record your first meeting "
-                        "and it will appear here."
-                        if selected_source is None else
-                        f"No {SOURCE_LABELS.get(selected_source, '')} "
-                        "recordings yet.")
+                        "and it will appear here.")
+                self._relayout_session_rows()
                 self._update_open_button()
                 return
             if mode == "text":
@@ -452,6 +473,7 @@ if QT_AVAILABLE:
                     self.status_label.setText(
                         f"No recordings match “{query}” — try different "
                         "words, or switch to Semantic search.")
+                self._relayout_session_rows()
                 self._update_open_button()
                 return
             # Semantic / hybrid: first use builds the index — say so
@@ -461,70 +483,58 @@ if QT_AVAILABLE:
             from PyQt6.QtWidgets import QApplication
             QApplication.processEvents()
             try:
-                index = SemanticSearchIndex(
-                    root, model_dir=self.config.semantic_model_dir)
-                if mode == "hybrid":
-                    hits = hybrid_search(root, query, index=index)
-                else:
-                    hits = index.semantic_search(query)
+                with SemanticSearchIndex(
+                        root, model_dir=self.config.semantic_model_dir,
+                        use_gpu=self.config.use_gpu) as index:
+                    if mode == "hybrid":
+                        hits = hybrid_search(
+                            root, query, index=index)
+                    else:
+                        hits = index.semantic_search(query)
             except ModelNotAvailableError as exc:
                 # Offline (or download failed): say so plainly and
                 # fall back to the BM25 lexical tier (stemmed,
                 # fuzzy names-dictionary aliases, no download)
                 # instead of showing an empty list.
-                self._summaries = [
-                    summary for summary in
-                    bm25_search_sessions(root, query)
-                    if (selected_source is None
-                        or summary.source == selected_source)
-                    and (not selected_speaker
-                         or any(name.strip().lower()
-                                == selected_speaker.strip().lower()
-                                for name in summary.speakers))]
+                logger.info("Semantic search unavailable: %s", exc)
+                self._summaries = self._filter_summaries(
+                    bm25_search_sessions(root, query),
+                    selected_source, selected_speaker)
                 self._row_summaries = list(self._summaries)
                 for summary in self._summaries:
                     self.session_list.addItem(self._format_row(summary))
                 if self._summaries:
                     count = len(self._summaries)
                     self.status_label.setText(
-                        f"Meaning search is unavailable: {exc} "
-                        f"Showing {count} text "
-                        f"match{'es' if count != 1 else ''} instead.")
+                        f"Meaning search is offline — showing {count} "
+                        f"text match{'es' if count != 1 else ''} instead.")
                 else:
                     self.status_label.setText(
-                        f"No recordings match “{query}” — meaning "
-                        f"search is unavailable: {exc}")
+                        f"No recordings match “{query}” (meaning search "
+                        "is offline — searched exact words instead).")
+                self._relayout_session_rows()
                 self._update_open_button()
                 return
+            summaries_by_id = {s.session_id: s for s in all_summaries}
             if selected_source is not None or selected_speaker is not None:
-                # Semantic / hybrid hits are per-chunk, not
-                # per-session, so the source/speaker filters apply
-                # here — a chunk only counts when its session
-                # matches. Speaker matching is the display-name
-                # exact match the search core uses.
-                by_id = {s.session_id: s
-                         for s in list_session_summaries(root)}
                 wanted = (selected_speaker or "").strip().lower()
                 hits = [h for h in hits
-                        if by_id.get(h.session_id) is not None
+                        if summaries_by_id.get(h.session_id) is not None
                         and (selected_source is None
-                             or by_id[h.session_id].source == selected_source)
+                             or summaries_by_id[h.session_id].source
+                             == selected_source)
                         and (not wanted or any(
                             name.strip().lower() == wanted
-                            for name in by_id[h.session_id].speakers))]
+                            for name in summaries_by_id[h.session_id].speakers))]
             self._hits = hits
-            summaries = {s.session_id: s
-                         for s in list_session_summaries(root)}
             for hit in hits:
-                hit_summary = summaries.get(hit.session_id)
+                hit_summary = summaries_by_id.get(hit.session_id)
                 hit_text = format_search_hit_line(hit, hit_summary)
-                if hit_summary is not None and hit_summary.pinned:
-                    hit_text = f"★ {hit_text}"
                 self.session_list.addItem(hit_text)
                 # Keep one row-summary per list row, even if the
                 # session folder vanished mid-search.
                 self._row_summaries.append(
-                    summaries.get(hit.session_id) or SessionSummary(
+                    hit_summary or SessionSummary(
                         session_id=hit.session_id,
                         path=root / hit.session_id))
             sessions = {h.session_id for h in hits}
@@ -539,6 +549,7 @@ if QT_AVAILABLE:
                 self.status_label.setText(
                     f"No matches for “{query}” — try different words, "
                     "or switch to Text search.")
+            self._relayout_session_rows()
             self._update_open_button()
 
         def _on_search_changed(self, text: str) -> None:
@@ -552,6 +563,11 @@ if QT_AVAILABLE:
 
         def _on_mode_changed(self, _index: int) -> None:
             self._refresh(query=self.search_edit.text())
+
+        def _on_selection_changed(self) -> None:
+            self._update_open_button()
+            if self._selected_summary() is not None:
+                self._show_selected_transcript()
 
         def _selected_summary(self) -> SessionSummary | None:
             row = self.session_list.currentRow()
@@ -607,10 +623,9 @@ if QT_AVAILABLE:
         def _on_open_in_main_window(self, _item=None) -> None:
             """Load the selected session into the main window.
 
-            The browser closes; the main window stays on the opened
-            session (its ``load_session`` sets the session and
-            refreshes every view for it). Double-clicking a session
-            row does the same thing.
+            The browser closes; the main window switches to the
+            Session view showing the opened session. Double-clicking
+            a session row does the same thing.
             """
             summary = self._selected_summary()
             if summary is None:
@@ -629,9 +644,42 @@ if QT_AVAILABLE:
                 logger.exception("Opening session in main window failed")
                 self.status_label.setText(f"Could not open session: {exc}")
                 return
+            show_view = getattr(parent, "show_view", None)
+            if callable(show_view):
+                show_view("Session")
             self.accept()
 
-        def _on_session_clicked(self, _item) -> None:
+        def _highlight_query_in_transcript(self, query: str) -> None:
+            """Highlight matching query terms in transcript_view."""
+            terms = [t for t in query.strip().strip('"').split() if len(t) >= 2]
+            if not terms:
+                self.transcript_view.setExtraSelections([])
+                return
+            from PyQt6.QtGui import QColor, QTextCharFormat, QTextCursor
+            selections = []
+            fmt = QTextCharFormat()
+            fmt.setBackground(QColor("#FDE68A"))
+            fmt.setForeground(QColor("#1C1917"))
+            doc = self.transcript_view.document()
+            first_cursor = None
+            for term in terms[:8]:
+                cursor = QTextCursor(doc)
+                while True:
+                    cursor = doc.find(term, cursor)
+                    if cursor.isNull():
+                        break
+                    if first_cursor is None:
+                        first_cursor = cursor
+                    sel = QTextEdit.ExtraSelection()
+                    sel.cursor = cursor
+                    sel.format = fmt
+                    selections.append(sel)
+            self.transcript_view.setExtraSelections(selections)
+            if first_cursor is not None:
+                self.transcript_view.setTextCursor(first_cursor)
+                self.transcript_view.ensureCursorVisible()
+
+        def _show_selected_transcript(self) -> None:
             summary = self._selected_summary()
             if summary is None:
                 return
@@ -642,8 +690,12 @@ if QT_AVAILABLE:
                         "first.)" if not has_json else
                         "(Transcript file exists but is empty.)")
             self.transcript_view.setPlainText(text)
+            self._highlight_query_in_transcript(self.search_edit.text())
             title = format_session_line(summary).split("\n")[0]
             self.status_label.setText(f"Showing {title}")
+
+        def _on_session_clicked(self, _item) -> None:
+            self._show_selected_transcript()
             self._update_open_button()
 
         def _on_export_llm(self) -> None:
