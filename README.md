@@ -658,47 +658,53 @@ searchable record of what you said and decided while working.
 
 ## Install
 
-**No Python?** Use the standalone installer instead — `OffAir.exe`
-runs with no Python, pip, or build tools (it exists because
-`pip install` can fail building PyAV from source when no wheel
-matches your Python). Grab `OffAir-Setup-2.0.0.exe` from the
-[v2.0.0 release](https://github.com/jshearin01/OffAir/releases/tag/v2.0.0)
-and run it; details in [docs/PACKAGING.md](docs/PACKAGING.md).
-The installer is unsigned, so Windows SmartScreen will ask you to
-click "More info" then "Run anyway" on first install.
-Models (Whisper, sherpa) still download once on first use. The
-installed app launches as a normal desktop app — just the app
-window and its icon, no console window.
+OffAir runs natively on **Windows**, **macOS**, and **Linux** — no GPU, no CUDA, no cloud account required.
 
-Windows 10/11, Python 3.10+:
+### Standalone downloads (no Python required)
+
+Grab the latest build for your OS from the [Releases page](https://github.com/jshearin01/OffAir/releases/latest) (details in [docs/PACKAGING.md](docs/PACKAGING.md)):
+
+- **Windows 10/11 (x64)**: `OffAir-Setup-<version>.exe` — per-user installer (no admin rights needed). Unsigned, so click **More info** → **Run anyway** on Windows SmartScreen.
+- **macOS 12+ (Apple Silicon)**: `OffAir-<version>-macOS-arm64.dmg` — drag **OffAir.app** into **Applications**. Because the bundle is unsigned, right-click → **Open** (or allow in **System Settings → Privacy & Security**) on first launch, and grant **Microphone** permission when prompted.
+- **Linux (x86_64)**: `OffAir-<version>-linux-x86_64.tar.gz` — extract and run `./install.sh` (installs to `~/.local/share/OffAir`, links `~/.local/bin/offair`, and registers the desktop icon/launcher). Ensure PortAudio is installed (`sudo apt install libportaudio2` on Ubuntu/Debian, `sudo dnf install portaudio` on Fedora, `sudo pacman -S portaudio` on Arch).
+
+Models (Whisper, sherpa) still download once on first use into `~/.offair/models`.
+
+### From source (Python 3.10+)
+
+**Windows 10/11:**
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\activate
 pip install -r requirements.txt
+python main.py
 ```
 
-Linux, Python 3.10+:
+**macOS:**
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-sudo apt install libportaudio2    # Debian / Ubuntu — pip cannot provide this
-# sudo dnf install portaudio      # Fedora
+python main.py
 ```
 
-`pyaudiowpatch` is Windows-only (WASAPI) and will not install on
-Linux/macOS. On Linux, capture works via sounddevice / PortAudio
-instead: microphone + a PulseAudio/PipeWire monitor source, picked
-automatically. `sounddevice` is an optional, Linux-only dependency —
-without it the app still starts and the browser, transcription,
-diarization and speaker learning all work on existing recordings,
-but capture reports "unavailable" until it is present. If no monitor
-source exists, the app records mic-only and writes an empty
-`system.wav` with a warning, rather than pretending the track has
-audio. On macOS there is no capture backend; the app starts and the
-rest works, with empty device lists and clear errors.
+**Linux:**
+
+```bash
+sudo apt install libportaudio2    # Debian/Ubuntu (Fedora: sudo dnf install portaudio; Arch: sudo pacman -S portaudio)
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+python main.py
+```
+
+### Audio capture per OS
+
+- **Windows**: WASAPI via `pyaudiowpatch` + `pycaw` (microphone + per-app or system-wide loopback).
+- **macOS**: CoreAudio via `sounddevice` (PortAudio is bundled inside the wheel). Microphone recording & Dictation work out of the box with native sample-rate resampling (including AirPods/Bluetooth headsets). To also capture system audio (the other side of calls), install the free open-source [BlackHole](https://existential.audio/blackhole/) virtual audio driver (`brew install blackhole-2ch`), create a **Multi-Output Device** in **Audio MIDI Setup** combining your speakers/headphones + BlackHole 2ch, and pick BlackHole 2ch under **Settings → Recording devices → System audio**. Without BlackHole, OffAir records microphone-only and writes an empty `system.wav`.
+- **Linux**: PulseAudio/PipeWire via `sounddevice` + `libportaudio2` (microphone + system monitor source, picked automatically with native-rate resampling). When no monitor source exists, OffAir degrades cleanly to microphone-only mode.
 
 Optional extras:
 

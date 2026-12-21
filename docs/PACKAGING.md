@@ -122,7 +122,7 @@ Installer (after the onedir build):
 "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" OffAir.iss
 ```
 
-Output: `installer\OffAir-Setup-2.0.0.exe`.
+Output: `installer\OffAir-Setup-2.1.0.exe`.
 
 ## Gotchas found during the first build (Nov 9 2026)
 

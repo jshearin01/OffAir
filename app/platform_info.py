@@ -71,10 +71,12 @@ from app.config import TEAMS_PROCESS_NAMES
 #: Backend identifiers returned by :func:`get_capture_backend`.
 CAPTURE_BACKEND_WASAPI = "wasapi"
 CAPTURE_BACKEND_LINUX = "linux-sounddevice"
+CAPTURE_BACKEND_MACOS = "macos-sounddevice"
 CAPTURE_BACKEND_UNAVAILABLE = "unavailable"
 CAPTURE_BACKENDS: tuple[str, ...] = (
     CAPTURE_BACKEND_WASAPI,
     CAPTURE_BACKEND_LINUX,
+    CAPTURE_BACKEND_MACOS,
     CAPTURE_BACKEND_UNAVAILABLE,
 )
 
@@ -84,12 +86,28 @@ CAPTURE_BACKENDS: tuple[str, ...] = (
 #: a known gap, not a bug in the lookup.
 LINUX_TEAMS_PROCESS_NAMES: tuple[str, ...] = ("teams", "ms-teams")
 
+#: macOS Teams client process names (new Teams runs as ``MSTeams``;
+#: classic Teams as ``Microsoft Teams``).
+MACOS_TEAMS_PROCESS_NAMES: tuple[str, ...] = (
+    "MSTeams",
+    "Microsoft Teams",
+    "Microsoft Teams (work or school)",
+)
+
 INSTALL_SOUNDDEVICE_LINUX = (
     "To record on Linux, install PortAudio and sounddevice:\n"
     "  Debian/Ubuntu: sudo apt install libportaudio2 && pip install sounddevice\n"
     "  Fedora:        sudo dnf install portaudio && pip install sounddevice\n"
+    "  Arch:          sudo pacman -S portaudio && pip install sounddevice\n"
     "Then restart OffAir. The rest of the app (transcription, "
     "diarization, browsing) works without it."
+)
+INSTALL_SOUNDDEVICE_MACOS = (
+    "To record on macOS, install sounddevice:\n"
+    "  pip install sounddevice\n"
+    "For system audio (the other side of a call), also install BlackHole:\n"
+    "  brew install blackhole-2ch\n"
+    "Then create a Multi-Output Device in Audio MIDI Setup and restart OffAir."
 )
 INSTALL_PYAUDIOWPATCH_WINDOWS = (
     "To record on Windows, install pyaudiowpatch:\n"
@@ -126,9 +144,10 @@ def get_capture_backend() -> str:
     """Which capture backend runs on this machine.
 
     ``"wasapi"`` on Windows, ``"linux-sounddevice"`` on Linux when
-    sounddevice (and its PortAudio library) import, otherwise
+    sounddevice (and its PortAudio library) import,
+    ``"macos-sounddevice"`` on macOS when sounddevice imports, otherwise
     ``"unavailable"``. This answers *identity* only — whether the
-    backend can actually record (devices present, monitor source
+    backend can actually record (devices present, loopback/monitor
     found) is :func:`describe_capture_state`.
     """
     if is_windows():
@@ -136,18 +155,23 @@ def get_capture_backend() -> str:
     if is_linux():
         return (CAPTURE_BACKEND_LINUX if load_sounddevice() is not None
                 else CAPTURE_BACKEND_UNAVAILABLE)
+    if is_macos():
+        return (CAPTURE_BACKEND_MACOS if load_sounddevice() is not None
+                else CAPTURE_BACKEND_UNAVAILABLE)
     return CAPTURE_BACKEND_UNAVAILABLE
 
 
 def default_process_names() -> list[str]:
     """Teams process names to look for on this platform.
 
-    Windows: the ``.exe`` names from ``app.config``. Linux: the
+    Windows: the ``.exe`` names from ``app.config``. Linux/macOS: the
     native client names first, then the Windows names (harmless —
-    they simply never match on Linux).
+    they simply never match on Unix).
     """
     if is_linux():
         return list(LINUX_TEAMS_PROCESS_NAMES) + list(TEAMS_PROCESS_NAMES)
+    if is_macos():
+        return list(MACOS_TEAMS_PROCESS_NAMES) + list(TEAMS_PROCESS_NAMES)
     return list(TEAMS_PROCESS_NAMES)
 
 
@@ -229,9 +253,9 @@ def outlook_status() -> tuple[bool, str | None]:
 def describe_capture_state() -> CaptureStateInfo:
     """Describe capture on this machine, honestly, without raising."""
     backend = get_capture_backend()
-    sd = load_sounddevice() if is_linux() else None
+    sd = load_sounddevice() if (is_linux() or is_macos()) else None
     sd_error: str | None = None
-    if is_linux() and sd is None:
+    if (is_linux() or is_macos()) and sd is None:
         sd_error = sounddevice_status()
 
     info = CaptureStateInfo(
@@ -248,16 +272,15 @@ def describe_capture_state() -> CaptureStateInfo:
             info.detail = (sd_error or "sounddevice is not available.")
             info.install_hint = INSTALL_SOUNDDEVICE_LINUX
         elif is_macos():
-            info.status = "Capture is not supported on macOS yet"
-            info.detail = ("OffAir records on Windows (WASAPI) and "
-                           "Linux (sounddevice / PortAudio). macOS has no "
-                           "capture backend in this build — the rest of "
-                           "the app still works on recordings made "
-                           "elsewhere.")
+            info.status = ("macOS capture unavailable — sounddevice / "
+                           "PortAudio not installed")
+            info.detail = (sd_error or "sounddevice is not available.")
+            info.install_hint = INSTALL_SOUNDDEVICE_MACOS
         else:
             info.status = f"Capture is not supported on {sys.platform}"
-            info.detail = ("OffAir records on Windows (WASAPI) and "
-                           "Linux (sounddevice / PortAudio).")
+            info.detail = ("OffAir records on Windows (WASAPI), macOS "
+                           "(CoreAudio / sounddevice), and Linux "
+                           "(PulseAudio/PipeWire / sounddevice).")
         return info
 
     if backend == CAPTURE_BACKEND_WASAPI:
@@ -291,6 +314,44 @@ def describe_capture_state() -> CaptureStateInfo:
             info.status = "No audio devices found"
             info.detail = ("WASAPI is available but no microphone or "
                            "loopback device was enumerated.")
+        return info
+
+    if backend == CAPTURE_BACKEND_MACOS:
+        info.microphones = list_microphones()
+        info.loopback_devices = list_loopback_devices()
+        if info.microphones and info.loopback_devices:
+            info.ready = True
+            info.status = (
+                "Ready — microphone + virtual loopback (macOS CoreAudio)")
+            info.detail = (
+                "System audio comes from a macOS virtual loopback device "
+                "(such as BlackHole or Loopback), which is system-wide: "
+                "mute other apps for a clean remote track.")
+        elif info.microphones:
+            info.mic_only = True
+            info.status = (
+                "Microphone only — no virtual loopback device found on macOS")
+            info.detail = (
+                "OffAir found your microphone and can record it (and Dictation) "
+                "right now. To also capture the other side of calls on macOS, "
+                "install BlackHole (`brew install blackhole-2ch`) and route "
+                "audio through a Multi-Output Device in Audio MIDI Setup.")
+            info.install_hint = (
+                "Optional for system audio on macOS: `brew install blackhole-2ch`, "
+                "then create a Multi-Output Device in Audio MIDI Setup.")
+        elif info.loopback_devices:
+            info.status = "Virtual loopback device found, but no microphone"
+            info.detail = (
+                "A virtual loopback device is available, but no microphone "
+                "was enumerated. Check System Settings → Privacy & Security → "
+                "Microphone to allow OffAir.")
+        else:
+            info.status = (
+                "sounddevice is installed but no macOS audio devices were found")
+            info.detail = (
+                "CoreAudio/PortAudio enumerated no input devices. Check "
+                "System Settings → Privacy & Security → Microphone and ensure "
+                "a microphone is connected.")
         return info
 
     # Linux sounddevice backend.
@@ -332,13 +393,12 @@ def describe_capture_state() -> CaptureStateInfo:
 def mic_empty_message(info: CaptureStateInfo | None = None) -> str:
     """Dropdown placeholder when no microphone is listed.
 
-    Replaces the old hardcoded Windows message — on Linux it names
-    the Linux cause (sounddevice missing vs no devices at all).
+    Replaces the old hardcoded Windows message — on Linux and macOS it
+    names the platform-specific cause (sounddevice missing vs no devices).
     Pass a :func:`describe_capture_state` result to avoid enumerating
     devices twice; otherwise one is computed here. Note the branch is
-    on *platform*, not backend: on Linux without sounddevice the
-    backend is "unavailable", and the message still has to name
-    sounddevice, not the generic fallback.
+    on *platform*, not backend: when sounddevice is missing the backend
+    is "unavailable", and the message still names sounddevice.
     """
     info = info or describe_capture_state()
     if is_windows():
@@ -349,17 +409,21 @@ def mic_empty_message(info: CaptureStateInfo | None = None) -> str:
                     "installed; see README Linux section)")
         return "(no microphone found — no input device seen by PortAudio)"
     if is_macos():
-        return "(no microphone found — capture is not supported on macOS yet)"
+        if not info.sounddevice_available:
+            return ("(no microphone found — sounddevice not installed; "
+                    "run `pip install sounddevice`)")
+        return ("(no microphone found — check macOS Privacy & Security → "
+                "Microphone)")
     return "(no microphone found — capture is unavailable on this platform)"
 
 
 def loopback_empty_message(info: CaptureStateInfo | None = None) -> str:
     """Dropdown placeholder when no system-audio device is listed.
 
-    On Linux a missing monitor source means mic-only mode, not a
-    missing library — the message says that, so the user is not sent
-    to install something that would not help. Branch is on platform,
-    not backend (see :func:`mic_empty_message`).
+    On Linux a missing monitor source means mic-only mode; on macOS a
+    missing virtual loopback device (BlackHole / Loopback / Soundflower)
+    means mic-only mode — the message explains how to enable system audio
+    without blocking mic recording.
     """
     info = info or describe_capture_state()
     if is_windows():
@@ -374,5 +438,11 @@ def loopback_empty_message(info: CaptureStateInfo | None = None) -> str:
                     "audio needs a PulseAudio/PipeWire monitor source)")
         return ("(no system audio — no monitor source seen by PortAudio)")
     if is_macos():
-        return "(no system audio — capture is not supported on macOS yet)"
+        if not info.sounddevice_available:
+            return ("(no system audio — sounddevice not installed; "
+                    "run `pip install sounddevice`)")
+        if info.microphones:
+            return ("(no virtual loopback — microphone only; install "
+                    "BlackHole (`brew install blackhole-2ch`) for system audio)")
+        return ("(no system audio — install BlackHole for macOS loopback)")
     return "(no system audio — capture is unavailable on this platform)"

@@ -32,7 +32,13 @@ import logging
 import sys
 from pathlib import Path
 
-from app.audio.capture import DualCapture, WASAPICapture
+from app.audio.capture import (
+    DualCapture,
+    WASAPICapture,
+    _COMMON_RATES,
+    _StreamingResampler,
+    _to_int16_mono,
+)
 from app.audio.devices import default_loopback, load_sounddevice, sounddevice_status
 from app.config import SAMPLE_RATE
 
@@ -40,6 +46,7 @@ logger = logging.getLogger("offair.linux_capture")
 
 LINUX_MODE_SYSTEM_MONITOR = "linux-system-monitor"
 LINUX_MODE_MIC_ONLY = "linux-mic-only"
+_UNSET = object()
 
 MONITOR_WARNING = (
     "System audio comes from a PulseAudio/PipeWire monitor source, "
@@ -49,6 +56,69 @@ MIC_ONLY_WARNING = (
     "No PulseAudio/PipeWire monitor source was found, so only the "
     "microphone is being recorded and system.wav will be empty. "
     "System audio needs a monitor source (see README, Linux section).")
+
+
+def negotiate_sounddevice_format(
+    sd,
+    *,
+    device_index: int | None,
+    requested_rate: int,
+    requested_channels: int,
+) -> tuple[int, int]:
+    """Pick ``(sample_rate, channels)`` accepted by PortAudio/CoreAudio/PipeWire.
+
+    Tries ``requested_rate`` first, then the device's native default rate,
+    then common rates (including 24 kHz for Bluetooth/AirPods on macOS).
+    Falls back cleanly to ``(requested_rate, requested_channels)`` when a
+    lightweight test fake omits ``check_input_settings``.
+    """
+    checker = getattr(sd, "check_input_settings", None)
+    if checker is None:
+        return requested_rate, requested_channels
+
+    native_rate: int | None = None
+    native_channels: int = requested_channels
+    try:
+        info = (
+            sd.query_devices(device_index, kind="input")
+            if device_index is not None
+            else sd.query_devices(kind="input")
+        )
+        if isinstance(info, dict):
+            dr = info.get("default_samplerate")
+            if dr:
+                native_rate = int(round(float(dr)))
+            mc = info.get("max_input_channels")
+            if mc and int(mc) > 0:
+                native_channels = int(mc)
+    except Exception:
+        pass
+
+    rates: list[int] = []
+    for r in (requested_rate, native_rate, *_COMMON_RATES, 24000):
+        if r and r not in rates:
+            rates.append(int(r))
+
+    channel_options: list[int] = []
+    for ch in (requested_channels, min(2, native_channels), native_channels, 1):
+        if ch and ch > 0 and ch <= max(native_channels, requested_channels) and ch not in channel_options:
+            channel_options.append(int(ch))
+    if not channel_options:
+        channel_options = [requested_channels]
+
+    for rate in rates:
+        for ch in channel_options:
+            try:
+                checker(
+                    device=device_index,
+                    channels=ch,
+                    samplerate=rate,
+                    dtype="int16",
+                )
+                return rate, ch
+            except Exception:
+                continue
+    return requested_rate, requested_channels
 
 
 class LinuxSounddeviceCapture(WASAPICapture):
@@ -67,7 +137,8 @@ class LinuxSounddeviceCapture(WASAPICapture):
             raise RuntimeError(
                 "The Linux sounddevice backend runs on Linux only "
                 f"(this machine is {sys.platform}). On Windows use the "
-                "WASAPI backend (app.audio.capture.DualCapture).")
+                "WASAPI backend (app.audio.capture.DualCapture); on macOS "
+                "use MacOSDualCapture.")
         if load_sounddevice() is None:
             raise RuntimeError(
                 "Linux capture needs sounddevice + PortAudio. "
@@ -84,7 +155,7 @@ class LinuxSounddeviceCapture(WASAPICapture):
                 "monitor source appears.")
 
     def _run_hardware(self) -> None:
-        """Live PortAudio input stream. Linux + sounddevice only.
+        """Live PortAudio input stream with native-rate negotiation & resampling.
 
         Opened lazily here (not at import) so the module imports
         cleanly on Windows/macOS and on Linux without sounddevice.
@@ -93,12 +164,25 @@ class LinuxSounddeviceCapture(WASAPICapture):
         if sd is None:  # _require_hardware already checked; be safe anyway.
             raise RuntimeError(
                 "sounddevice is not available: " + sounddevice_status())
-        logger.info("Linux capture (%s): opening PortAudio input stream "
-                    "(device=%s, %d Hz)", self.kind, self.device_index,
+        rate, channels = negotiate_sounddevice_format(
+            sd,
+            device_index=self.device_index,
+            requested_rate=self.sample_rate,
+            requested_channels=self.channels,
+        )
+        self._stream_rate = rate
+        self._stream_channels = channels
+        self._resampler = (
+            _StreamingResampler(rate, self.sample_rate)
+            if rate != self.sample_rate else None
+        )
+        logger.info("PortAudio capture (%s): opening input stream "
+                    "(device=%s, %d Hz, %d ch -> %d Hz mono)",
+                    self.kind, self.device_index, rate, channels,
                     self.sample_rate)
         with sd.InputStream(device=self.device_index,
-                            channels=self.channels,
-                            samplerate=self.sample_rate,
+                            channels=channels,
+                            samplerate=rate,
                             dtype="int16",
                             blocksize=self.chunk_frames) as stream:
             while not self._stop_event.is_set():
@@ -109,7 +193,7 @@ class LinuxSounddeviceCapture(WASAPICapture):
                         break
                     raise
                 if overflowed:
-                    logger.warning("Linux capture (%s): PortAudio input "
+                    logger.warning("PortAudio capture (%s): input "
                                    "overflow — audio was dropped",
                                    self.kind)
                 self._handle_chunk(data)
@@ -148,12 +232,10 @@ class LinuxDualCapture(DualCapture):
     """Mic + system-monitor capture together, plus the combined mix.
 
     Picks the default monitor source when the caller does not pass
-    one; when no monitor source exists at all it degrades to
-    mic-only mode (``mode == "linux-mic-only"``): the microphone
-    still records, ``system.wav`` is written empty, and the warning
-    explains why. ``process_name`` is accepted for signature
-    compatibility with :class:`DualCapture` and recorded in metadata
-    only — Linux has no per-app capture to target.
+    one; when no monitor source exists at all (or when ``system_cls=None``
+    is passed for Dictation) it records mic-only (``mode == "linux-mic-only"``):
+    the microphone still records, ``system.wav`` is written empty, and the
+    warning explains why.
     """
 
     def __init__(self, session_dir: str | Path, *,
@@ -163,7 +245,23 @@ class LinuxDualCapture(DualCapture):
                  sample_rate: int = SAMPLE_RATE,
                  mic_level_callback=None,
                  system_level_callback=None,
-                 chunk_source_factory=None) -> None:
+                 chunk_source_factory=None,
+                 system_cls=_UNSET) -> None:
+        if system_cls is None:
+            super().__init__(
+                session_dir,
+                mic_device_index=mic_device_index,
+                loopback_device_index=None,
+                process_name=process_name,
+                sample_rate=sample_rate,
+                mic_level_callback=mic_level_callback,
+                system_level_callback=system_level_callback,
+                chunk_source_factory=chunk_source_factory,
+                mic_cls=LinuxMicCapture,
+                system_cls=None,
+                mode=LINUX_MODE_MIC_ONLY,
+                warning=None)
+            return
         if loopback_device_index is None:
             monitor = default_loopback()
             if monitor is not None:
@@ -194,6 +292,6 @@ class LinuxDualCapture(DualCapture):
                 system_level_callback=system_level_callback,
                 chunk_source_factory=chunk_source_factory,
                 mic_cls=LinuxMicCapture,
-                system_cls=LinuxSystemCapture,
+                system_cls=(LinuxSystemCapture if system_cls is _UNSET else system_cls),
                 mode=LINUX_MODE_SYSTEM_MONITOR,
                 warning=MONITOR_WARNING)

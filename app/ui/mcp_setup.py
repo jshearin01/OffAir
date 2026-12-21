@@ -232,6 +232,33 @@ def codex_snippet(command: ServerCommand) -> str:
     ])
 
 
+def _default_installed_hint() -> tuple[str, str]:
+    """Return ``(command_str, install_folder)`` for the current OS."""
+    if sys.platform == "darwin":
+        return (
+            "/Applications/OffAir.app/Contents/MacOS/OffAir --mcp",
+            "/Applications/OffAir.app",
+        )
+    if sys.platform.startswith("linux"):
+        return (
+            "~/.local/share/OffAir/OffAir --mcp",
+            "~/.local/share/OffAir",
+        )
+    return (
+        f"{DEFAULT_INSTALL_DIR}\\OffAir.exe --mcp",
+        DEFAULT_INSTALL_DIR,
+    )
+
+
+def claude_desktop_config_path_hint() -> str:
+    """Platform-appropriate path to Claude Desktop's config JSON."""
+    if sys.platform == "darwin":
+        return "~/Library/Application Support/Claude/claude_desktop_config.json"
+    if sys.platform.startswith("linux"):
+        return "~/.config/Claude/claude_desktop_config.json"
+    return r"%APPDATA%\Claude\claude_desktop_config.json"
+
+
 def alternative_commands_hint(command: ServerCommand) -> str:
     """The other ways to run the server, with real paths where known.
 
@@ -249,15 +276,16 @@ def alternative_commands_hint(command: ServerCommand) -> str:
         else:
             parts.append("or `offair-mcp` (after `pip install -e .`)")
         return " ".join(parts) + "."
+    default_cmd, default_dir = _default_installed_hint()
     installed = (
-        f"{DEFAULT_INSTALL_DIR}\\OffAir.exe --mcp"
+        default_cmd
         if command.exe_path is None
         else f"{_quote(command.exe_path)} --mcp"
     )
     parts = [
         "Installed app instead: run "
         f"`{installed}`"
-        f" (default install folder: {DEFAULT_INSTALL_DIR}).",
+        f" (default install location: {default_dir}).",
     ]
     if command.offair_mcp:
         parts.append(f"Console script: `{command.offair_mcp}`.")
@@ -430,8 +458,8 @@ class McpSetupWidget(QWidget if QT_AVAILABLE else object):  # type: ignore[misc]
             "Claude Desktop — paste into claude_desktop_config.json:"))
         desktop_hint = QLabel(
             "Add this to the \"mcpServers\" object in the Claude "
-            "Desktop config file (Windows: "
-            "%APPDATA%\\Claude\\claude_desktop_config.json), then "
+            "Desktop config file "
+            f"({claude_desktop_config_path_hint()}), then "
             "restart Claude Desktop.")
         desktop_hint.setObjectName("hint")
         desktop_hint.setWordWrap(True)

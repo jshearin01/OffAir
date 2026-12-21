@@ -58,6 +58,9 @@ def resource_path(relative: str) -> Path:
     return base / relative
 
 
+APP_ICON_PNG_RELATIVE = "assets/offair-icon.png"
+
+
 def app_icon_path() -> Path | None:
     """Path to the OffAir .ico, or None when it is not present."""
     path = resource_path(APP_ICON_RELATIVE)
@@ -67,8 +70,9 @@ def app_icon_path() -> Path | None:
 def app_icon():
     """The OffAir application icon, or None when Qt or the file is missing.
 
-    Returns a ``QIcon`` built from the multi-size .ico, so Qt picks
-    the right size for the title bar, the taskbar and dialogs.
+    Uses the multi-size .ico (so Qt picks 16/32/48/256 natively), falling
+    back to the 1024 px PNG only if the .ico file exists but the host Qt
+    build lacks an ICO imageformat plugin.
     """
     if not QT_AVAILABLE:
         return None
@@ -76,7 +80,14 @@ def app_icon():
     if path is None:
         return None
     icon = QIcon(str(path))
-    return icon if not icon.isNull() else None
+    if not icon.isNull():
+        return icon
+    png = resource_path(APP_ICON_PNG_RELATIVE)
+    if png.is_file():
+        fallback = QIcon(str(png))
+        if not fallback.isNull():
+            return fallback
+    return None
 
 
 def set_app_icon(target) -> bool:

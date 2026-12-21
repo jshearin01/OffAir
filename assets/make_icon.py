@@ -94,15 +94,34 @@ def draw_icon(size: int = SIZE) -> Image.Image:
     return img
 
 
+def _write_icns(icon: Image.Image, path: Path) -> None:
+    """Write a macOS .icns file with PNG-encoded 128/256/512/1024 entries."""
+    import io
+    import struct
+
+    chunks: list[bytes] = []
+    for tag, px in ((b"ic07", 128), (b"ic08", 256), (b"ic09", 512), (b"ic10", 1024)):
+        buf = io.BytesIO()
+        resized = icon if icon.size == (px, px) else icon.resize((px, px), Image.LANCZOS)
+        resized.save(buf, format="PNG")
+        data = buf.getvalue()
+        chunks.append(tag + struct.pack(">I", len(data) + 8) + data)
+    body = b"".join(chunks)
+    path.write_bytes(b"icns" + struct.pack(">I", len(body) + 8) + body)
+
+
 def main() -> None:
     icon = draw_icon()
     icon.save(PNG_PATH)
     # Pillow stores the 256 px entry PNG-compressed and the smaller
     # ones as BMP, which is what Windows expects in a .ico.
     icon.save(ICO_PATH, sizes=ICO_SIZES)
+    icns_path = ASSETS / "offair.icns"
+    _write_icns(icon, icns_path)
     print(f"Wrote {PNG_PATH} ({icon.size[0]}x{icon.size[1]})")
     print(f"Wrote {ICO_PATH} (sizes: "
           + ", ".join(f"{w}x{h}" for w, h in ICO_SIZES) + ")")
+    print(f"Wrote {icns_path} (macOS ICNS: 128/256/512/1024)")
 
 
 if __name__ == "__main__":

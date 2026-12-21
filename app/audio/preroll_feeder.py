@@ -358,14 +358,14 @@ def _default_stream_factory(track: str, *, device_index: int | None,
                                chunk_frames=chunk_frames,
                                sample_rate=sample_rate,
                                stop_event=stop_event)
-    if sys.platform.startswith("linux"):
+    if sys.platform.startswith("linux") or sys.platform == "darwin":
         return _linux_stream(track, device_index=device_index,
                              chunk_frames=chunk_frames,
                              sample_rate=sample_rate,
                              stop_event=stop_event)
     raise RuntimeError(
         f"Pre-roll capture is not supported on {sys.platform}: "
-        "no WASAPI (Windows) or sounddevice (Linux) backend")
+        "no WASAPI (Windows) or sounddevice (macOS/Linux) backend")
 
 
 def _windows_stream(track: str, *, device_index: int | None,
@@ -463,32 +463,43 @@ def _linux_stream(track: str, *, device_index: int | None,
                   chunk_frames: int, sample_rate: int,
                   stop_event: threading.Event,
                   ) -> Iterable[np.ndarray]:
-    """PortAudio input stream via sounddevice (Linux only).
+    """PortAudio input stream via sounddevice (Linux & macOS).
 
     Mirrors :meth:`app.audio.linux_capture.LinuxSounddeviceCapture.
-    _run_hardware`: a ``sounddevice.InputStream`` at the pipeline
-    rate, one channel, int16. A ``system`` track with no device
-    index is refused — it would silently record the default
-    microphone instead of a monitor source.
+    _run_hardware`: negotiates a device-native sample rate / channel
+    count and resamples to ``sample_rate`` mono int16. A ``system``
+    track with no device index is refused so it never silently records
+    the default microphone.
     """
-    from app.audio.capture import _to_int16_mono
+    from app.audio.capture import _StreamingResampler, _to_int16_mono
     from app.audio.devices import load_sounddevice, sounddevice_status
+    from app.audio.linux_capture import negotiate_sounddevice_format
 
     sd = load_sounddevice()
     if sd is None:
         raise RuntimeError(
-            "Linux pre-roll needs sounddevice + PortAudio. "
+            "Pre-roll needs sounddevice + PortAudio. "
             f"{sounddevice_status()}")
     if track == "system" and device_index is None:
         raise RuntimeError(
-            "No PulseAudio/PipeWire monitor source selected — "
+            "No system-audio monitor/loopback device selected — "
             "system pre-roll cannot be captured on this machine.")
+    rate, channels = negotiate_sounddevice_format(
+        sd,
+        device_index=device_index,
+        requested_rate=sample_rate,
+        requested_channels=1,
+    )
+    resampler = (
+        _StreamingResampler(rate, sample_rate)
+        if rate != sample_rate else None
+    )
     logger.info("Pre-roll feeder (%s): opening PortAudio input "
-                "stream (device=%s, %d Hz)", track, device_index,
-                sample_rate)
+                "stream (device=%s, %d Hz, %d ch -> %d Hz mono)",
+                track, device_index, rate, channels, sample_rate)
     with sd.InputStream(device=device_index,
-                        channels=1,
-                        samplerate=sample_rate,
+                        channels=channels,
+                        samplerate=rate,
                         dtype="int16",
                         blocksize=chunk_frames) as stream:
         while not stop_event.is_set():
@@ -502,7 +513,11 @@ def _linux_stream(track: str, *, device_index: int | None,
                 logger.warning("Pre-roll feeder (%s): PortAudio "
                                "input overflow — audio was dropped",
                                track)
-            yield _to_int16_mono(data, 1)
+            mono = _to_int16_mono(data, channels)
+            if resampler is not None:
+                mono = resampler.push(mono)
+            if mono.size:
+                yield mono
 
 
 __all__ = ["PreRollFeeder", "StreamFactory"]

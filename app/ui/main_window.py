@@ -4154,7 +4154,15 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
                 # Mic-only: no system capture object at all
                 # (DualCapture's system_cls=None mode).
                 capture_kwargs["system_cls"] = None
-            self.capture = DualCapture(self.session_dir, **capture_kwargs)
+            from app.audio.capture import (
+                DualCapture as _RealDualCapture,
+                create_dual_capture,
+            )
+            if DualCapture is not _RealDualCapture:
+                self.capture = DualCapture(self.session_dir, **capture_kwargs)
+            else:
+                self.capture = create_dual_capture(
+                    self.session_dir, **capture_kwargs)
             # Pre-roll handoff, in the contract's exact order:
             # feeder stopped first (synchronously, so no device
             # conflict), then the buffered audio drained into

@@ -1,4 +1,4 @@
-name: Build Windows Release Installer
+name: Build Cross-Platform Release Installers
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to attach installer to (e.g. v1.0.9)"
+        description: "Release tag to attach installers to (e.g. v2.1.0)"
         required: true
         type: string
 
@@ -15,7 +15,22 @@ permissions:
   contents: write
 
 jobs:
+  prepare-release:
+    name: Ensure GitHub Release Exists
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create release if missing
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "OffAir ${TAG#v}" --generate-notes
+          fi
+
   build-windows:
+    name: Windows Installer (x64)
+    needs: prepare-release
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -74,7 +89,7 @@ jobs:
           name: OffAir-Windows-Installer
           path: installer/OffAir-Setup-*.exe
 
-      - name: Attach installer to GitHub Release
+      - name: Attach Windows installer to GitHub Release
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -92,3 +107,122 @@ jobs:
             gh release upload $tag $exe --clobber
           }
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  build-macos:
+    name: macOS Disk Image (Apple Silicon arm64)
+    needs: prepare-release
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install runtime dependencies and PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Build OffAir.app with PyInstaller
+        run: |
+          pyinstaller --noconfirm OffAir.spec
+          test -x "dist/OffAir.app/Contents/MacOS/OffAir"
+
+      - name: Run frozen smoke test
+        run: |
+          QT_QPA_PLATFORM=offscreen ./dist/OffAir.app/Contents/MacOS/OffAir --no-gui --list-devices
+
+      - name: Create macOS DMG with Applications symlink
+        run: |
+          VERSION="$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml","rb"))["project"]["version"])')"
+          DMG_NAME="OffAir-${VERSION}-macOS-arm64.dmg"
+          mkdir -p installer dmg-stage
+          cp -R dist/OffAir.app dmg-stage/OffAir.app
+          ln -s /Applications dmg-stage/Applications
+          hdiutil create -volname "OffAir ${VERSION}" \
+            -srcfolder dmg-stage \
+            -ov -format UDZO \
+            "installer/${DMG_NAME}"
+          ls -lh "installer/${DMG_NAME}"
+
+      - name: Upload macOS DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OffAir-macOS-DMG
+          path: installer/OffAir-*-macOS-*.dmg
+
+      - name: Attach macOS DMG to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}"
+          DMG="$(ls installer/OffAir-*-macOS-*.dmg | head -n 1)"
+          test -f "$DMG"
+          gh release upload "$TAG" "$DMG" --clobber
+
+  build-linux:
+    name: Linux Standalone Bundle (x86_64)
+    needs: prepare-release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install PortAudio and Qt runtime libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libportaudio2 libxcb-cursor0 libegl1 libxkbcommon-x11-0
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install runtime dependencies and PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Build OffAir bundle with PyInstaller
+        run: |
+          pyinstaller --noconfirm OffAir.spec
+          test -x "dist/OffAir/OffAir"
+
+      - name: Run frozen smoke test
+        run: |
+          QT_QPA_PLATFORM=offscreen ./dist/OffAir/OffAir --no-gui --list-devices
+
+      - name: Package Linux tar.gz with desktop installer
+        run: |
+          VERSION="$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml","rb"))["project"]["version"])')"
+          TAR_NAME="OffAir-${VERSION}-linux-x86_64.tar.gz"
+          mkdir -p installer
+          cp packaging/linux/install.sh dist/OffAir/install.sh
+          cp packaging/linux/offair.desktop dist/OffAir/offair.desktop
+          chmod +x dist/OffAir/install.sh
+          tar -C dist -czf "installer/${TAR_NAME}" OffAir
+          ls -lh "installer/${TAR_NAME}"
+
+      - name: Upload Linux bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: OffAir-Linux-Bundle
+          path: installer/OffAir-*-linux-*.tar.gz
+
+      - name: Attach Linux bundle to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}"
+          TAR="$(ls installer/OffAir-*-linux-*.tar.gz | head -n 1)"
+          test -f "$TAR"
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" "$TAR" --title "OffAir ${TAG#v}" --generate-notes
+          else
+            gh release upload "$TAG" "$TAR" --clobber
+          fi

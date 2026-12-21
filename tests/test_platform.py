@@ -81,7 +81,12 @@ def test_backend_is_wasapi_on_windows(monkeypatch):
     assert platform_info.get_capture_backend() == "wasapi"
 
 
-def test_backend_is_unavailable_on_macos(monkeypatch):
+def test_backend_is_macos_sounddevice_with_sounddevice(fake_sd, monkeypatch):
+    monkeypatch.setattr(sys, "platform", "darwin")
+    assert platform_info.get_capture_backend() == "macos-sounddevice"
+
+
+def test_backend_is_unavailable_on_macos_without_sounddevice(no_sd, monkeypatch):
     monkeypatch.setattr(sys, "platform", "darwin")
     assert platform_info.get_capture_backend() == "unavailable"
 
@@ -184,11 +189,13 @@ def test_describe_state_windows_missing_pyaudiowpatch(
     assert "requirements.txt" in info.install_hint
 
 
-def test_describe_state_macos(monkeypatch):
+def test_describe_state_macos(no_sd, monkeypatch):
     monkeypatch.setattr(sys, "platform", "darwin")
     info = platform_info.describe_capture_state()
     assert info.backend == "unavailable"
     assert "macos" in info.status.lower()
+    assert info.install_hint is not None
+    assert "sounddevice" in info.install_hint.lower()
 
 
 def test_sounddevice_status_names_portaudio_when_library_missing(monkeypatch):

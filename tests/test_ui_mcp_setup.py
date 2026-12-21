@@ -138,7 +138,12 @@ def test_alternative_commands_hint_names_real_paths():
     assert "PLACEHOLDER" not in hint
     assert "<install-dir>" not in hint
     assert "PATH" not in hint
-    assert "OffAir.exe --mcp" in hint
+    if sys.platform == "win32":
+        assert "OffAir.exe --mcp" in hint
+    elif sys.platform == "darwin":
+        assert "/Applications/OffAir.app/Contents/MacOS/OffAir --mcp" in hint
+    else:
+        assert "OffAir --mcp" in hint
 
 
 def test_tool_list_is_the_thirteen_server_tools():

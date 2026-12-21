@@ -983,19 +983,27 @@ def create_dual_capture(session_dir: str | Path, **kwargs) -> DualCapture:
     import inspect
     from app.platform_info import describe_capture_state, get_capture_backend
 
+    def _filter_kwargs(cls, raw_kwargs: dict) -> dict:
+        sig = inspect.signature(cls.__init__)
+        has_var_kw = any(
+            p.kind == inspect.Parameter.VAR_KEYWORD
+            for p in sig.parameters.values())
+        if has_var_kw:
+            return raw_kwargs
+        allowed = set(sig.parameters) - {"self", "session_dir"}
+        return {k: v for k, v in raw_kwargs.items() if k in allowed}
+
     backend = get_capture_backend()
     if backend == "wasapi":
         return DualCapture(session_dir, **kwargs)
     if backend == "linux-sounddevice":
         from app.audio.linux_capture import LinuxDualCapture
-        sig = inspect.signature(LinuxDualCapture.__init__)
-        has_var_kw = any(
-            p.kind == inspect.Parameter.VAR_KEYWORD
-            for p in sig.parameters.values())
-        if not has_var_kw:
-            allowed = set(sig.parameters) - {"self", "session_dir"}
-            kwargs = {k: v for k, v in kwargs.items() if k in allowed}
-        return LinuxDualCapture(session_dir, **kwargs)
+        return LinuxDualCapture(
+            session_dir, **_filter_kwargs(LinuxDualCapture, kwargs))
+    if backend == "macos-sounddevice":
+        from app.audio.macos_capture import MacOSDualCapture
+        return MacOSDualCapture(
+            session_dir, **_filter_kwargs(MacOSDualCapture, kwargs))
     info = describe_capture_state()
     raise RuntimeError(
         f"Audio capture is unavailable on this machine: {info.status}. "

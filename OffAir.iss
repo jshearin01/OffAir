@@ -18,7 +18,7 @@
 ; Paths below are relative to this file (repo root), so the script
 ; works from a clean checkout after the PyInstaller build.
 
-#define AppVersion "2.0.0"
+#define AppVersion "2.1.0"
 
 [Setup]
 AppName=OffAir

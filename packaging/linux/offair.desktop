@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=OffAir
+Comment=Local meeting recorder, transcriber, and speaker learning (CPU-only)
+Exec=offair
+Icon=offair
+Terminal=false
+Categories=AudioVideo;Audio;Recorder;Office;
+StartupWMClass=OffAir
+Keywords=meeting;recorder;transcribe;whisper;local;offline;

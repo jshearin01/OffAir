@@ -99,14 +99,25 @@ def smoke_check(config: AppConfig) -> int:
     the same lines land in ``offair.log`` instead — the frozen smoke
     test asserts on the exit code + the log file, never on stdout.
     """
+    from app.platform_info import (
+        default_process_names,
+        describe_capture_state,
+        is_windows,
+        platform_name,
+    )
+    from app.audio.devices import sounddevice_status
+
+    info = describe_capture_state()
     _emit("OffAir — CPU-only, local only, no GPU/CUDA")
+    _emit(f"Platform    : {platform_name()} ({sys.platform})")
     _emit(f"Output root : {config.output_root}")
     _emit(f"Sample rate : {config.sample_rate} Hz, "
           f"{config.channels} channel(s), chunk {config.chunk_frames} frames")
-    _emit(f"Target app  : {config.app_name} {config.process_names}")
-    _emit(f"WASAPI      : {pyaudiowpatch_status()}")
-    from app.platform_info import describe_capture_state
-    info = describe_capture_state()
+    _emit(f"Target app  : {config.app_name} {default_process_names()}")
+    if is_windows():
+        _emit(f"WASAPI      : {pyaudiowpatch_status()}")
+    else:
+        _emit(f"PortAudio   : {sounddevice_status()}")
     mics = info.microphones
     loops = info.loopback_devices
     _emit(f"Microphones : {len(mics)} found")
@@ -115,7 +126,7 @@ def smoke_check(config: AppConfig) -> int:
     _emit(f"Loopback    : {len(loops)} found")
     for device in loops:
         _emit(f"  [{device.index}] {device.display_name()}")
-    process = find_teams_process(config.process_names)
+    process = find_teams_process(default_process_names())
     _emit("Teams       : "
           + (f"running (pid {process['pid']}, {process['name']})"
              if process else "not running"))

@@ -63,21 +63,25 @@ SOURCE_LABELS: dict[str, str] = {
 #: Windows process is ``zoom.exe`` (``zoom.us`` on macOS, where
 #: OffAir has no capture backend yet — mapped anyway, harmless).
 _PROCESS_SOURCE: dict[str, str] = {
-    # Teams (Windows exes from app.config.TEAMS_PROCESS_NAMES,
-    # plus the Linux client names from app.platform_info).
+    # Teams (Windows exes, Linux clients, and macOS apps).
     "ms-teams.exe": SOURCE_TEAMS,
     "teams.exe": SOURCE_TEAMS,
     "ms-teamsupdate.exe": SOURCE_TEAMS,
     "teams": SOURCE_TEAMS,
     "ms-teams": SOURCE_TEAMS,
+    "msteams": SOURCE_TEAMS,
+    "microsoft teams": SOURCE_TEAMS,
+    "microsoft teams (work or school)": SOURCE_TEAMS,
     # Zoom.
     "zoom.exe": SOURCE_ZOOM,
     "zoom": SOURCE_ZOOM,
     "zoom.us": SOURCE_ZOOM,
-    # Webex (best-effort — see the note above).
+    # Webex (Windows, macOS, Linux).
     "webex.exe": SOURCE_WEBEX,
     "atmgr.exe": SOURCE_WEBEX,
-    # Browsers.
+    "webex": SOURCE_WEBEX,
+    "cisco webex meetings": SOURCE_WEBEX,
+    # Browsers (Windows, macOS, Linux).
     "chrome.exe": SOURCE_BROWSER,
     "msedge.exe": SOURCE_BROWSER,
     "firefox.exe": SOURCE_BROWSER,
@@ -85,10 +89,18 @@ _PROCESS_SOURCE: dict[str, str] = {
     "opera.exe": SOURCE_BROWSER,
     "chromium.exe": SOURCE_BROWSER,
     "chrome": SOURCE_BROWSER,
+    "google-chrome": SOURCE_BROWSER,
+    "google chrome": SOURCE_BROWSER,
     "chromium": SOURCE_BROWSER,
+    "chromium-browser": SOURCE_BROWSER,
     "firefox": SOURCE_BROWSER,
     "msedge": SOURCE_BROWSER,
+    "microsoft edge": SOURCE_BROWSER,
     "brave": SOURCE_BROWSER,
+    "brave-browser": SOURCE_BROWSER,
+    "brave browser": SOURCE_BROWSER,
+    "safari": SOURCE_BROWSER,
+    "arc": SOURCE_BROWSER,
 }
 
 #: Stored ``app_name`` (lower-case) -> source, for backfilling

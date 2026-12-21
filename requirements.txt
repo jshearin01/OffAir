@@ -29,19 +29,17 @@ pycaw==20260927; sys_platform == "win32"
 # the missing dependency and sessions simply have no calendar
 # link (see docs/OUTLOOK_LINKING.md).
 pywin32>=306; sys_platform == "win32"
-# Phase 1 (Linux) — Linux capture backend (OPTIONAL). sounddevice /
-# PortAudio is only needed to record on Linux; the app runs without
-# it (capture reports "unavailable" with install guidance) and it is
-# never imported at module load — see app/platform_info.py. The
-# sys_platform marker below mirrors pyaudiowpatch above: it installs
-# on Linux only, never on Windows. On Linux it ALSO needs the system
-# PortAudio library, which pip cannot provide:
+# Phase 1 (macOS & Linux) — PortAudio capture backend via sounddevice.
+# On macOS, the official sounddevice wheel bundles libportaudio.dylib so
+# microphone capture works out of the box (system audio uses a virtual
+# loopback device such as BlackHole: `brew install blackhole-2ch`).
+# On Linux it also needs the system PortAudio library:
 #   Debian/Ubuntu: sudo apt install libportaudio2
 #   Fedora:        sudo dnf install portaudio
-# Without that library, `import sounddevice` fails with
-# "PortAudio library not found" and OffAir falls back to the
-# no-capture state with the same guidance.
-sounddevice>=0.5; sys_platform == "linux"
+#   Arch:          sudo pacman -S portaudio
+# Without PortAudio, `import sounddevice` fails cleanly and OffAir falls
+# back to a guided install message without crashing on startup.
+sounddevice>=0.5; sys_platform != "win32"
 soundfile>=0.12
 numpy>=1.26
 psutil>=5.9
