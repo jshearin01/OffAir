@@ -95,17 +95,22 @@ account. Audio, transcripts and voice profiles never leave the machine.
 
 ## Screenshots
 
-![Main window — light theme (default)](screenshots/main-window.png)
-*Main window, light theme (default) — Record view: app picker, live level meters, Record/Pause/Stop, the Bookmark button on its own row below the transport buttons, the Dictation toggle beside Record, and the live transcript beside it.*
+![Main window — Alabaster Studio light theme (default)](screenshots/main-window.png)
+*Record view — Alabaster Studio (light, default): full-height navigation rail with custom vector icons, `"100% Local · Offline"` badge, 1-click theme toggle, Capture studio card with segmented LED VU meters, and elevated Live transcript stage.*
 
-![Main window — dark theme](screenshots/main-window-dark.png)
-*Same window, dark theme.*
+![Main window — Obsidian Studio dark theme](screenshots/main-window-dark.png)
+*Same Record view — Obsidian Studio (dark theme).*
 
 ![Recording in progress](screenshots/recording-in-progress.png)
-*Mid-recording — red status pill, running timer, live meters, Pause/Stop enabled, the Bookmark button on its own row below the transport buttons, and live chunks marked "provisional".*
+*Mid-recording — red Recording pill, monospace live timer, animated emerald/amber/crimson segmented LED studio meters, Pause/Stop/Bookmark transport, and live draft lines.*
 
-More screenshots — every view (including Schedules), the Search
-window, and Settings — live in [docs/SCREENSHOTS.md](docs/SCREENSHOTS.md).
+![Session Studio workspace — dark theme](screenshots/session-view-dark.png)
+*Session Studio workspace — 2-column layout with interactive speaker-colored waveform (with live playhead & bookmark pins), speaker-segmented transcript cards, and a scrollable right Inspector rail for Bookmarks, Speakers, Export, and Re-processing.*
+
+![Library view — light theme](screenshots/library-view.png)
+*Library — elevated search/filter bar, starred recordings pinned first, uppercase week headers, and color-coded recording source badges (`Teams`, `Zoom`, `Solo (mic only)`).*
+
+More screenshots — every view (including Schedules, Calendar, People, Person Profile, Settings, Help, MCP setup, and Search in both Light & Dark themes) — live in [docs/SCREENSHOTS.md](docs/SCREENSHOTS.md).
 
 Rendered offscreen on Linux from the demo sessions, so the device
 dropdowns show "(no microphone found)" — the render machine has no
@@ -656,8 +661,8 @@ searchable record of what you said and decided while working.
 **No Python?** Use the standalone installer instead — `OffAir.exe`
 runs with no Python, pip, or build tools (it exists because
 `pip install` can fail building PyAV from source when no wheel
-matches your Python). Grab `OffAir-Setup-1.0.9.exe` from the
-[v1.0.9 release](https://github.com/jshearin01/OffAir/releases/tag/v1.0.9)
+matches your Python). Grab `OffAir-Setup-2.0.0.exe` from the
+[v2.0.0 release](https://github.com/jshearin01/OffAir/releases/tag/v2.0.0)
 and run it; details in [docs/PACKAGING.md](docs/PACKAGING.md).
 The installer is unsigned, so Windows SmartScreen will ask you to
 click "More info" then "Run anyway" on first install.

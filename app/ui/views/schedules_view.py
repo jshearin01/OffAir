@@ -1,17 +1,4 @@
-"""Schedules view — one-off scheduled recordings, on their own page.
-
-Moved here from the compact card under the Record card (Dec 2026):
-schedules get the full page width now — the list, the add form and
-the consent note, with room to read them. Nothing about behaviour
-moved with the layout: the widgets are the window's (created in
-``MainWindow``), the 2 s firing timer still lives on the window,
-and the MCP scheduling tools share the same store file, so a
-schedule created by an agent appears here without a restart and
-one created here is visible to the tools. Statuses are the
-store's: pending, fired, skipped, expired, cancelled — pending
-first, then the last week's history (see
-``app.storage.schedules.visible_schedules``).
-"""
+"""Schedules view — elevated upcoming schedules card + creation form card."""
 from __future__ import annotations
 
 from app.ui.level_meter import QT_AVAILABLE
@@ -21,67 +8,59 @@ if QT_AVAILABLE:
         QFormLayout,
         QFrame,
         QHBoxLayout,
-        QLabel,
         QVBoxLayout,
         QWidget,
     )
+    from app.ui.widgets import ScheduleRowDelegate, SectionCard
 
 
 def build_schedules_view(win) -> QWidget:
-    """Build the Schedules page from the window's schedule widgets."""
+    """Build the modernized Schedules page."""
     page = QWidget()
     layout = QVBoxLayout(page)
     layout.setContentsMargins(0, 0, 0, 0)
-    layout.setSpacing(12)
+    layout.setSpacing(14)
 
-    title = QLabel("Schedules")
-    title.setObjectName("sectionTitle")
-    layout.addWidget(title)
-    hint = QLabel(
-        "One-off timers that start a recording at a set time, "
-        "while OffAir is running. A due schedule fires even if "
-        "you are on another page; one whose time passed while "
-        "the app was closed expires instead of firing late. "
-        "Schedules can also be created by an AI agent connected "
-        "to OffAir — those appear here too.")
-    hint.setObjectName("hint")
-    hint.setWordWrap(True)
-    layout.addWidget(hint)
+    # Top card: Scheduled recordings list + actions
+    list_card = SectionCard(
+        "Upcoming & recent schedules",
+        subtitle=(
+            "One-off timers that start recording automatically while OffAir "
+            "is running. Schedules created by a connected AI agent appear here too."
+        ),
+    )
+    win.schedule_list.setObjectName("embeddedList")
+    win.schedule_list.setMouseTracking(True)
+    win.schedule_list.setItemDelegate(ScheduleRowDelegate(win.schedule_list))
+    list_card.body_layout.addWidget(win.schedule_list, 1)
 
-    # The list fills the page: pending first, then recent history.
-    # "No recordings scheduled" is the empty state (see
-    # MainWindow._refresh_schedule_list).
-    layout.addWidget(win.schedule_list, 1)
+    div = QFrame()
+    div.setObjectName("divider")
+    list_card.body_layout.addWidget(div)
+
     list_actions_row = QHBoxLayout()
     list_actions_row.setSpacing(8)
     list_actions_row.addWidget(win.schedule_selection_hint_label, 1)
     list_actions_row.addWidget(win.schedule_cancel_btn)
     list_actions_row.addWidget(win.schedule_delete_btn)
-    layout.addLayout(list_actions_row)
+    list_card.body_layout.addLayout(list_actions_row)
+    layout.addWidget(list_card, 1)
 
-    # The add form: one card, labelled rows, the same widgets the
-    # Record-view card used — only the layout is new.
-    form_card = QFrame()
-    form_card.setObjectName("card")
-    form_layout = QVBoxLayout(form_card)
-    form_layout.setContentsMargins(16, 12, 16, 12)
-    form_layout.setSpacing(8)
-    form_title = QLabel("Schedule a recording")
-    form_title.setObjectName("sectionTitle")
-    form_layout.addWidget(form_title)
+    # Bottom card: Schedule creation form
+    form_card = SectionCard("Schedule a recording")
     form = QFormLayout()
     form.setContentsMargins(0, 0, 0, 0)
-    form.setSpacing(8)
+    form.setSpacing(10)
     form.addRow("When (date and time):", win.schedule_datetime)
     form.addRow("App:", win.schedule_app_combo)
     form.addRow("Subject:", win.schedule_subject_edit)
-    form_layout.addLayout(form)
+    form_card.body_layout.addLayout(form)
+
     buttons_row = QHBoxLayout()
-    buttons_row.setSpacing(8)
+    buttons_row.setSpacing(10)
     win.schedule_add_btn.setObjectName("primaryButton")
     buttons_row.addWidget(win.schedule_add_btn)
-    buttons_row.addStretch(1)
-    form_layout.addLayout(buttons_row)
-    form_layout.addWidget(win.schedule_hint_label)
+    buttons_row.addWidget(win.schedule_hint_label, 1)
+    form_card.body_layout.addLayout(buttons_row)
     layout.addWidget(form_card)
     return page

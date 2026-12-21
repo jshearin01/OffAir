@@ -347,36 +347,38 @@ class McpSetupWidget(QWidget if QT_AVAILABLE else object):  # type: ignore[misc]
             raise RuntimeError(
                 "PyQt6 is not installed — install it with "
                 "`pip install -r requirements.txt` to use the GUI.")
+        from app.ui.widgets import SectionCard
+
         super().__init__(parent)
         self._config = config or load_settings()
         self._command = compute_server_command()
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 16, 16, 16)
-        layout.setSpacing(12)
+        layout.setContentsMargins(0, 0, 8, 12)
+        layout.setSpacing(14)
 
-        title = QLabel("MCP setup — let AI assistants read your meetings")
-        title.setObjectName("sectionTitle")
-        layout.addWidget(title)
-
+        # Card 1: Overview & privacy
+        intro_card = SectionCard(
+            "MCP setup — let AI assistants read your meetings",
+            subtitle="Local stdio server with zero network exposure.",
+        )
         intro = QLabel(INTRO_TEXT)
         intro.setWordWrap(True)
-        layout.addWidget(intro)
+        intro_card.body_layout.addWidget(intro)
 
         privacy = QLabel(PRIVACY_TEXT)
         privacy.setObjectName("modeLabel")
         privacy.setWordWrap(True)
-        layout.addWidget(privacy)
+        intro_card.body_layout.addWidget(privacy)
+        layout.addWidget(intro_card)
 
-        # The command label says which copy of OffAir it starts
-        # (Dec 2026 UX round, M13): a source-checkout command
-        # pasted on another machine starts nothing.
+        # Card 2: Server command
         command_label = (
             "Run the server (this installed copy of OffAir):"
             if self._command.mode == "frozen" else
             "Run the server (this copy of OffAir, running from "
             "source code):")
-        layout.addWidget(self._field_label(command_label))
+        cmd_card = SectionCard("Server command", subtitle=command_label)
         command_row = QHBoxLayout()
         command_row.setSpacing(8)
         self.command_edit = QLineEdit(self._command.run_command)
@@ -391,14 +393,20 @@ class McpSetupWidget(QWidget if QT_AVAILABLE else object):  # type: ignore[misc]
             lambda: self._copy(self.command_edit.text(),
                                self.copy_command_btn))
         command_row.addWidget(self.copy_command_btn)
-        layout.addLayout(command_row)
+        cmd_card.body_layout.addLayout(command_row)
 
         alt_hint = QLabel(alternative_commands_hint(self._command))
         alt_hint.setObjectName("hint")
         alt_hint.setWordWrap(True)
-        layout.addWidget(alt_hint)
+        cmd_card.body_layout.addWidget(alt_hint)
+        layout.addWidget(cmd_card)
 
-        layout.addWidget(self._field_label(
+        # Card 3: Client configuration snippets
+        clients_card = SectionCard(
+            "Client configuration",
+            subtitle="Copy the snippet for your AI assistant.",
+        )
+        clients_card.body_layout.addWidget(self._field_label(
             "Claude Code — paste into your MCP settings:"))
         code_hint = QLabel(
             "Add this to the \"mcpServers\" object in your Claude "
@@ -406,19 +414,19 @@ class McpSetupWidget(QWidget if QT_AVAILABLE else object):  # type: ignore[misc]
             "<this JSON>`).")
         code_hint.setObjectName("hint")
         code_hint.setWordWrap(True)
-        layout.addWidget(code_hint)
+        clients_card.body_layout.addWidget(code_hint)
         self.claude_code_edit = QPlainTextEdit(
             claude_code_snippet(self._command))
         self.claude_code_edit.setReadOnly(True)
         self._size_snippet_edit(self.claude_code_edit)
-        layout.addWidget(self.claude_code_edit)
+        clients_card.body_layout.addWidget(self.claude_code_edit)
         self.copy_code_btn = QPushButton("Copy Claude Code config")
         self.copy_code_btn.clicked.connect(
             lambda: self._copy(self.claude_code_edit.toPlainText(),
                                self.copy_code_btn))
-        layout.addWidget(self.copy_code_btn)
+        clients_card.body_layout.addWidget(self.copy_code_btn)
 
-        layout.addWidget(self._field_label(
+        clients_card.body_layout.addWidget(self._field_label(
             "Claude Desktop — paste into claude_desktop_config.json:"))
         desktop_hint = QLabel(
             "Add this to the \"mcpServers\" object in the Claude "
@@ -427,63 +435,69 @@ class McpSetupWidget(QWidget if QT_AVAILABLE else object):  # type: ignore[misc]
             "restart Claude Desktop.")
         desktop_hint.setObjectName("hint")
         desktop_hint.setWordWrap(True)
-        layout.addWidget(desktop_hint)
+        clients_card.body_layout.addWidget(desktop_hint)
         self.claude_desktop_edit = QPlainTextEdit(
             claude_desktop_snippet(self._command))
         self.claude_desktop_edit.setReadOnly(True)
         self._size_snippet_edit(self.claude_desktop_edit)
-        layout.addWidget(self.claude_desktop_edit)
+        clients_card.body_layout.addWidget(self.claude_desktop_edit)
         self.copy_desktop_btn = QPushButton("Copy Claude Desktop config")
         self.copy_desktop_btn.clicked.connect(
             lambda: self._copy(
                 self.claude_desktop_edit.toPlainText(),
                 self.copy_desktop_btn))
-        layout.addWidget(self.copy_desktop_btn)
+        clients_card.body_layout.addWidget(self.copy_desktop_btn)
 
-        layout.addWidget(self._field_label(
+        clients_card.body_layout.addWidget(self._field_label(
             "Codex — add to your Codex config:"))
         codex_hint = QLabel(
             "Add this to the \"[mcp_servers]\" section of your Codex "
             "config file (`~/.codex/config.toml`), then restart Codex.")
         codex_hint.setObjectName("hint")
         codex_hint.setWordWrap(True)
-        layout.addWidget(codex_hint)
+        clients_card.body_layout.addWidget(codex_hint)
         self.codex_edit = QPlainTextEdit(
             codex_snippet(self._command))
         self.codex_edit.setReadOnly(True)
         self._size_snippet_edit(self.codex_edit)
-        layout.addWidget(self.codex_edit)
+        clients_card.body_layout.addWidget(self.codex_edit)
         self.copy_codex_btn = QPushButton("Copy Codex config")
         self.copy_codex_btn.clicked.connect(
             lambda: self._copy(self.codex_edit.toPlainText(),
                                self.copy_codex_btn))
-        layout.addWidget(self.copy_codex_btn)
+        clients_card.body_layout.addWidget(self.copy_codex_btn)
+        layout.addWidget(clients_card)
 
-        layout.addWidget(self._field_label("Status:"))
+        # Card 4: Server status check
+        status_card = SectionCard("Status")
         self.check_btn = QPushButton("Check status")
         self.check_btn.setObjectName("primaryButton")
         self.check_btn.clicked.connect(self.refresh_status)
-        layout.addWidget(self.check_btn)
+        status_card.body_layout.addWidget(self.check_btn)
         self.status_label = QLabel("")
         self.status_label.setWordWrap(True)
         self.status_label.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse)
-        layout.addWidget(self.status_label)
+        status_card.body_layout.addWidget(self.status_label)
+        layout.addWidget(status_card)
 
-        layout.addWidget(self._field_label(
-            "What a connected client can do (read-only, except the "
-            "four scheduling tools — see docs/MCP.md):"))
+        # Card 5: Available MCP tools
+        tools_card = SectionCard(
+            "What a connected client can do",
+            subtitle="Read-only, except the four scheduling tools — see docs/MCP.md.",
+        )
         for name, description in TOOL_DESCRIPTIONS:
             tool_label = QLabel(f"• {name} — {description}")
             tool_label.setWordWrap(True)
-            layout.addWidget(tool_label)
+            tools_card.body_layout.addWidget(tool_label)
 
         docs_hint = QLabel(
             "Full documentation, including every tool's inputs and "
             "outputs: docs/MCP.md in the OffAir repo.")
         docs_hint.setObjectName("hint")
         docs_hint.setWordWrap(True)
-        layout.addWidget(docs_hint)
+        tools_card.body_layout.addWidget(docs_hint)
+        layout.addWidget(tools_card)
 
         layout.addStretch(1)
         # Run the check once so the page opens with an answer, not a

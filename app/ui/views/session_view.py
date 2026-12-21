@@ -1,226 +1,239 @@
-"""Session view — the one open session, and everything done to it.
+"""Session view — modern 2-column studio workspace for an open recording.
 
-Transcript (Original / Cleaned up / Cleaned up with cloud AI
-toggle, Clean up, Polish, cloud AI cleanup, click a segment to
-play it), the waveform timeline, bookmarks, speaker suggestions +
-the rename panel for this session, and the Process actions
-(Transcribe, Label speakers, Export & local LLM) with their
-progress. Scrollable: the groups together need more than the
-~640 px a 1280x800 window gives the view. When nothing is
-loaded, a real empty state shows instead of a blank transcript
-— the actions stay disabled until a session is opened from the
-Library.
+Top bar card: session selector, recording source + detail, Outlook link.
+Left primary stage (~64%): interactive studio waveform, transcript version
+& cleanup toolbar (two compact rows), Copy transcript, Stop playback, and
+modern speaker-segmented transcript feed (:class:`TranscriptRowDelegate`).
+Right inspector rail (~36%, scrollable): Bookmarks card, Speakers & Rename
+card, and Processing & Export card — eliminating giant vertical walls and
+legacy ``QGroupBox`` borders.
 """
 from __future__ import annotations
 
 from app.ui.level_meter import QT_AVAILABLE
 
 if QT_AVAILABLE:
+    from PyQt6.QtCore import Qt
     from PyQt6.QtWidgets import (
-        QGroupBox,
+        QFrame,
         QHBoxLayout,
         QLabel,
         QScrollArea,
         QVBoxLayout,
         QWidget,
     )
+    from app.ui.widgets import SectionCard, TranscriptRowDelegate
 
 
 def build_session_view(win) -> QWidget:
-    """Build the Session page (a scroll area over the session work)."""
-    content = QWidget()
-    layout = QVBoxLayout(content)
-    layout.setContentsMargins(0, 0, 0, 0)
-    layout.setSpacing(12)
+    """Build the modern 2-column Studio Session workspace."""
+    page = QWidget()
+    root = QVBoxLayout(page)
+    root.setContentsMargins(0, 0, 0, 0)
+    root.setSpacing(12)
 
+    # Empty-state banner (hidden once a session is loaded)
     win.session_empty_label = QLabel(
-        "No session loaded — record a meeting, or open one from "
-        "the Library.")
+        "No session loaded — record a meeting, or open one from the Library.")
     win.session_empty_label.setObjectName("hint")
     win.session_empty_label.setWordWrap(True)
-    layout.addWidget(win.session_empty_label)
-    # Plain title + what this view is (Dec 2026 UX round, m6):
-    # the nav label "Session" alone does not say what lives here.
-    session_title = QLabel("Open recording")
-    session_title.setObjectName("sectionTitle")
-    layout.addWidget(session_title)
-    session_hint = QLabel(
-        "The recording picked below — its transcript, speakers, "
-        "and processing. Open one from the Library, or pick one "
-        "here.")
-    session_hint.setObjectName("hint")
-    session_hint.setWordWrap(True)
-    layout.addWidget(session_hint)
-    layout.addWidget(win.loaded_session_label)
-    # Dictation sessions say so plainly, with the spoken-side-only
-    # wording (hidden for every other session).
-    layout.addWidget(win.session_dictation_note_label)
-    calendar_row = QHBoxLayout()
-    calendar_row.addWidget(win.calendar_event_label, 1)
-    calendar_row.addWidget(win.open_outlook_btn)
-    layout.addLayout(calendar_row)
+    root.addWidget(win.session_empty_label)
 
-    # Session chooser: every action on this view works on the
-    # session picked here (default: the newest). Choosing one loads
-    # it — same path as opening from the Library.
-    chooser_row = QHBoxLayout()
-    chooser_row.setSpacing(8)
+    # Top compact session metadata & selector bar
+    meta_card = QFrame()
+    meta_card.setObjectName("card")
+    meta_layout = QVBoxLayout(meta_card)
+    meta_layout.setContentsMargins(16, 12, 16, 12)
+    meta_layout.setSpacing(8)
+
+    top_row = QHBoxLayout()
+    top_row.setSpacing(10)
     chooser_label = QLabel("Recording:")
     chooser_label.setObjectName("fieldLabel")
-    chooser_row.addWidget(chooser_label)
-    chooser_row.addWidget(win.session_combo, 1)
-    layout.addLayout(chooser_row)
+    top_row.addWidget(chooser_label)
+    top_row.addWidget(win.session_combo, 1)
+    top_row.addWidget(win.calendar_event_label)
+    top_row.addWidget(win.open_outlook_btn)
+    meta_layout.addLayout(top_row)
 
-    # Source editor: correct the loaded session's recording source
-    # + detail; both save to metadata.json on change.
-    source_edit_row = QHBoxLayout()
-    source_edit_row.setSpacing(8)
-    source_edit_label = QLabel("Source:")
-    source_edit_label.setObjectName("fieldLabel")
-    source_edit_row.addWidget(source_edit_label)
-    source_edit_row.addWidget(win.session_source_combo)
-    source_edit_row.addWidget(win.session_source_detail_edit, 1)
-    layout.addLayout(source_edit_row)
+    source_row = QHBoxLayout()
+    source_row.setSpacing(10)
+    source_label = QLabel("Source:")
+    source_label.setObjectName("fieldLabel")
+    source_row.addWidget(source_label)
+    source_row.addWidget(win.session_source_combo)
+    win.session_source_detail_edit.setMinimumWidth(160)
+    source_row.addWidget(win.session_source_detail_edit, 1)
+    meta_layout.addLayout(source_row)
 
-    # Transcript: click-to-play segments, Original/Cleaned toggle.
-    transcript_title = QLabel("Transcript segments (click to play)")
-    transcript_title.setObjectName("sectionTitle")
-    layout.addWidget(transcript_title)
-    view_row = QHBoxLayout()
-    view_row.setSpacing(8)
-    view_label = QLabel("Transcript version:")
-    view_label.setObjectName("fieldLabel")
-    view_row.addWidget(view_label)
-    view_row.addWidget(win.transcript_view_combo, 1)
-    view_row.addWidget(win.copy_transcript_btn)
-    view_row.addWidget(win.stop_playback_btn)
-    layout.addLayout(view_row)
-    cleanup_row = QHBoxLayout()
-    cleanup_row.setSpacing(8)
-    cleanup_row.addWidget(win.reclean_btn)
-    cleanup_row.addWidget(win.polish_btn)
-    cleanup_row.addWidget(win.enterprise_btn)
-    cleanup_row.addWidget(win.enterprise_cancel_btn)
-    cleanup_row.addStretch(1)
-    layout.addLayout(cleanup_row)
-    waveform_title = QLabel("Waveform — click to hear that moment")
-    waveform_title.setObjectName("fieldLabel")
-    layout.addWidget(waveform_title)
-    layout.addWidget(win.waveform_widget)
-    waveform_legend = QLabel(
-        "Colours match the speaker names in the transcript. "
-        "Red ticks are bookmarks.")
-    waveform_legend.setObjectName("hint")
-    waveform_legend.setWordWrap(True)
-    layout.addWidget(waveform_legend)
-    layout.addWidget(win.segments_list)
-    layout.addWidget(win.cleanup_label)
-    cleanup_hint = QLabel(
-        "Three ways to tidy the transcript — Clean up transcript "
-        "(fillers out, names fixed, stays on this machine) · "
-        "Polish with on-device AI (rewritten, stays on this "
-        "machine) · Clean up with cloud AI (rewritten by a cloud "
-        "service — transcript text leaves this machine). Use the "
-        "Transcript version list above to compare them.")
-    cleanup_hint.setObjectName("hint")
-    cleanup_hint.setWordWrap(True)
-    layout.addWidget(cleanup_hint)
+    meta_layout.addWidget(win.loaded_session_label)
+    meta_layout.addWidget(win.session_dictation_note_label)
+    root.addWidget(meta_card)
 
-    # Bookmarks for the loaded session: click one to hear that
-    # moment and highlight the segment; add one at the moment
-    # currently playing (or the selected segment, or the start).
-    bookmarks_title = QLabel("Bookmarks")
-    bookmarks_title.setObjectName("sectionTitle")
-    layout.addWidget(bookmarks_title)
-    layout.addWidget(win.bookmarks_list)
-    bookmarks_row = QHBoxLayout()
-    bookmarks_row.setSpacing(8)
-    bookmarks_row.addWidget(win.add_bookmark_btn)
-    bookmarks_row.addWidget(win.delete_bookmark_btn)
-    bookmarks_row.addStretch(1)
-    layout.addLayout(bookmarks_row)
-    bookmarks_hint = QLabel(
-        "Add bookmark marks the moment now playing, the selected "
-        "segment, or the start of the session when nothing is "
-        "playing. A bookmark whose audio was deleted by retention "
-        "says so and cannot be played.")
-    bookmarks_hint.setObjectName("hint")
-    bookmarks_hint.setWordWrap(True)
-    layout.addWidget(bookmarks_hint)
+    # Main 2-column workspace: Left (Transcript + Waveform) | Right (Inspector)
+    workspace = QHBoxLayout()
+    workspace.setSpacing(14)
 
-    # Speaker suggestions for this session + the rename panel.
-    sugg_title = QLabel("Suggestions for this session")
-    sugg_title.setObjectName("sectionTitle")
-    layout.addWidget(sugg_title)
-    layout.addWidget(win.suggest_btn)
-    layout.addWidget(win.suggestions_list)
-    layout.addWidget(win.suggestion_status_label)
-    sugg_row = QHBoxLayout()
-    sugg_row.addWidget(win.play_suggestion_btn)
-    sugg_row.addWidget(win.confirm_btn)
-    sugg_row.addWidget(win.correct_btn)
-    layout.addLayout(sugg_row)
-    sugg_hint = QLabel(
-        "Correct uses the name in the rename panel below.")
+    # --- LEFT PRIMARY STAGE ---
+    stage_card = QFrame()
+    stage_card.setObjectName("card")
+    stage = QVBoxLayout(stage_card)
+    stage.setContentsMargins(18, 14, 18, 14)
+    stage.setSpacing(10)
+
+    stage_head = QHBoxLayout()
+    stage_head.setSpacing(8)
+    transcript_title = QLabel("Transcript")
+    transcript_title.setObjectName("cardTitle")
+    stage_head.addWidget(transcript_title)
+    stage_head.addWidget(win.transcript_view_combo, 1)
+    stage_head.addWidget(win.copy_transcript_btn)
+    stage_head.addWidget(win.stop_playback_btn)
+    stage.addLayout(stage_head)
+
+    # Studio waveform
+    stage.addWidget(win.waveform_widget)
+
+    # Cleanup actions split across two tidy rows so nothing clips at 1280x800
+    cleanup_row_1 = QHBoxLayout()
+    cleanup_row_1.setSpacing(8)
+    cleanup_row_1.addWidget(win.reclean_btn)
+    cleanup_row_1.addWidget(win.polish_btn)
+    cleanup_row_1.addStretch(1)
+    stage.addLayout(cleanup_row_1)
+
+    cleanup_row_2 = QHBoxLayout()
+    cleanup_row_2.setSpacing(8)
+    cleanup_row_2.addWidget(win.enterprise_btn)
+    cleanup_row_2.addWidget(win.enterprise_cancel_btn)
+    cleanup_row_2.addStretch(1)
+    stage.addLayout(cleanup_row_2)
+
+    # Modern transcript segment feed
+    win._transcript_delegate = TranscriptRowDelegate(win.segments_list)
+    win.segments_list.setObjectName("embeddedList")
+    win.segments_list.setItemDelegate(win._transcript_delegate)
+    win.segments_list.setMouseTracking(True)
+    win.segments_list.setMinimumHeight(200)
+    stage.addWidget(win.segments_list, 1)
+    stage.addWidget(win.cleanup_label)
+
+    workspace.addWidget(stage_card, 3)
+
+    # --- RIGHT INSPECTOR RAIL (scrollable) ---
+    inspector_content = QWidget()
+    inspector = QVBoxLayout(inspector_content)
+    inspector.setContentsMargins(0, 0, 4, 12)
+    inspector.setSpacing(12)
+
+    # 1. Bookmarks card
+    bm_card = SectionCard("Bookmarks")
+    win.bookmarks_list.setWordWrap(True)
+    win.bookmarks_list.setHorizontalScrollBarPolicy(
+        Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    win.bookmarks_list.setMinimumHeight(88)
+    win.bookmarks_list.setMaximumHeight(130)
+    bm_card.body_layout.addWidget(win.bookmarks_list)
+    bm_card.body_layout.addWidget(win.add_bookmark_btn)
+    bm_card.body_layout.addWidget(win.delete_bookmark_btn)
+    inspector.addWidget(bm_card)
+
+    # 2. Speakers & Rename card
+    spk_card = SectionCard("Speakers")
+    spk_card.body_layout.addWidget(win.suggest_btn)
+    win.suggestions_list.setWordWrap(True)
+    win.suggestions_list.setHorizontalScrollBarPolicy(
+        Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    win.suggestions_list.setMinimumHeight(80)
+    win.suggestions_list.setMaximumHeight(130)
+    spk_card.body_layout.addWidget(win.suggestions_list)
+    spk_card.body_layout.addWidget(win.suggestion_status_label)
+    spk_card.body_layout.addWidget(win.play_suggestion_btn)
+    spk_card.body_layout.addWidget(win.confirm_btn)
+    spk_card.body_layout.addWidget(win.correct_btn)
+    sugg_hint = QLabel("Correct uses the name in the rename panel below.")
     sugg_hint.setObjectName("hint")
     sugg_hint.setWordWrap(True)
-    layout.addWidget(sugg_hint)
-    rename_title = QLabel("Rename a speaker or label")
-    rename_title.setObjectName("sectionTitle")
-    layout.addWidget(rename_title)
-    layout.addWidget(win.rename_label_combo)
-    layout.addWidget(win.rename_name_edit)
-    layout.addWidget(win.rename_btn)
-    rename_hint = QLabel(
-        "Pick a speaker above, or a label from the list; type the "
-        "new name and press Rename speaker. Renaming a learned "
-        "speaker updates every past session. The name field is "
-        "also used to Correct a suggestion above.")
-    rename_hint.setObjectName("hint")
-    rename_hint.setWordWrap(True)
-    layout.addWidget(rename_hint)
+    spk_card.body_layout.addWidget(sugg_hint)
 
-    transcribe_group = QGroupBox("Transcription")
-    transcribe_layout = QVBoxLayout(transcribe_group)
-    model_label = QLabel("Model (CPU, int8):")
+    spk_div = QFrame()
+    spk_div.setObjectName("divider")
+    spk_card.body_layout.addWidget(spk_div)
+
+    from PyQt6.QtWidgets import QComboBox
+
+    for _combo in (
+        win.rename_label_combo,
+        win.model_combo,
+        win.diarize_mode_combo,
+    ):
+        _combo.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        _combo.setMinimumContentsLength(12)
+
+    win.min_speakers_edit.setMinimumWidth(0)
+    win.max_speakers_edit.setMinimumWidth(0)
+
+    rename_title = QLabel("Rename speaker")
+    rename_title.setObjectName("fieldLabel")
+    spk_card.body_layout.addWidget(rename_title)
+    spk_card.body_layout.addWidget(win.rename_label_combo)
+    spk_card.body_layout.addWidget(win.rename_name_edit)
+    spk_card.body_layout.addWidget(win.rename_btn)
+    inspector.addWidget(spk_card)
+
+    # 3. Export & AI summary card
+    export_card = SectionCard("Export & local AI")
+    export_card.body_layout.addWidget(win.export_btn)
+    export_card.body_layout.addWidget(win.export_label)
+    export_card.body_layout.addWidget(win.summarize_btn)
+    export_card.body_layout.addWidget(win.summarize_label)
+    inspector.addWidget(export_card)
+
+    # 4. Re-process card (Transcription & Diarization)
+    proc_card = SectionCard("Re-process recording")
+    model_label = QLabel("Whisper model (CPU, int8):")
     model_label.setObjectName("fieldLabel")
-    transcribe_layout.addWidget(model_label)
-    transcribe_layout.addWidget(win.model_combo)
-    transcribe_layout.addWidget(win.transcribe_btn)
-    transcribe_layout.addWidget(win.cancel_transcribe_btn)
-    transcribe_layout.addWidget(win.transcribe_progress)
-    transcribe_layout.addWidget(win.transcribe_label)
-    layout.addWidget(transcribe_group)
+    proc_card.body_layout.addWidget(model_label)
+    proc_card.body_layout.addWidget(win.model_combo)
+    t_row = QHBoxLayout()
+    t_row.setSpacing(6)
+    t_row.addWidget(win.transcribe_btn, 1)
+    t_row.addWidget(win.cancel_transcribe_btn)
+    proc_card.body_layout.addLayout(t_row)
+    proc_card.body_layout.addWidget(win.transcribe_progress)
+    proc_card.body_layout.addWidget(win.transcribe_label)
 
-    diarize_group = QGroupBox("Speaker labelling")
-    diarize_layout = QVBoxLayout(diarize_group)
-    diarize_mode_label = QLabel("Mode:")
-    diarize_mode_label.setObjectName("fieldLabel")
-    diarize_layout.addWidget(diarize_mode_label)
-    diarize_layout.addWidget(win.diarize_mode_combo)
-    diarize_layout.addWidget(win.diarize_warning_label)
-    diarize_layout.addWidget(win.sherpa_status_label)
-    diarize_layout.addWidget(win.hf_token_edit)
-    speaker_hint_row = QHBoxLayout()
-    speaker_hint_row.addWidget(win.min_speakers_edit)
-    speaker_hint_row.addWidget(win.max_speakers_edit)
-    diarize_layout.addLayout(speaker_hint_row)
-    diarize_layout.addWidget(win.diarize_btn)
-    diarize_layout.addWidget(win.diarize_progress)
-    diarize_layout.addWidget(win.diarize_label)
-    layout.addWidget(diarize_group)
+    proc_div = QFrame()
+    proc_div.setObjectName("divider")
+    proc_card.body_layout.addWidget(proc_div)
 
-    export_group = QGroupBox("Export && local LLM")
-    export_layout = QVBoxLayout(export_group)
-    export_layout.addWidget(win.export_btn)
-    export_layout.addWidget(win.export_label)
-    export_layout.addWidget(win.summarize_btn)
-    export_layout.addWidget(win.summarize_label)
-    layout.addWidget(export_group)
-    layout.addStretch(1)
+    diarize_label = QLabel("Speaker labelling mode:")
+    diarize_label.setObjectName("fieldLabel")
+    proc_card.body_layout.addWidget(diarize_label)
+    proc_card.body_layout.addWidget(win.diarize_mode_combo)
+    proc_card.body_layout.addWidget(win.diarize_warning_label)
+    proc_card.body_layout.addWidget(win.sherpa_status_label)
+    proc_card.body_layout.addWidget(win.hf_token_edit)
+    sp_hint_row = QHBoxLayout()
+    sp_hint_row.setSpacing(6)
+    sp_hint_row.addWidget(win.min_speakers_edit, 1)
+    sp_hint_row.addWidget(win.max_speakers_edit, 1)
+    proc_card.body_layout.addLayout(sp_hint_row)
+    proc_card.body_layout.addWidget(win.diarize_btn)
+    proc_card.body_layout.addWidget(win.diarize_progress)
+    proc_card.body_layout.addWidget(win.diarize_label)
+    inspector.addWidget(proc_card)
+    inspector.addStretch(1)
 
     scroll = QScrollArea()
     scroll.setWidgetResizable(True)
-    scroll.setWidget(content)
+    scroll.setHorizontalScrollBarPolicy(
+        Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    scroll.setFixedWidth(364)
+    scroll.setWidget(inspector_content)
     win._session_scroll = scroll
-    return scroll
+    workspace.addWidget(scroll)
+
+    root.addLayout(workspace, 1)
+    return page

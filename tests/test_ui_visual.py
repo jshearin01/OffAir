@@ -135,9 +135,9 @@ def test_accent_is_one_indigo_used_in_both_themes():
     assert ACCENT_DARK in dark
     assert ACCENT_LIGHT == "#4F46E5"
     assert ACCENT_DARK == "#6366F1"
-    # Warm off-white light background, layered near-black dark one.
-    assert "#F7F6F3" in light
-    assert "#17171B" in dark
+    # Alabaster Studio light canvas, Obsidian Studio dark canvas.
+    assert "#F5F6FA" in light
+    assert "#0D0E12" in dark
     assert light != dark
 
 

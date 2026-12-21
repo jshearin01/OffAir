@@ -34,10 +34,10 @@ def test_theme_stylesheets_are_light_by_default_and_distinct():
     assert available_themes() == ["dark", "light"]
     dark = stylesheet_for("dark")
     light = stylesheet_for("light")
-    assert "#17171B" in dark
-    assert "#F4F4F5" in dark
-    assert "#F7F6F3" in light
-    assert "#ffffff" in light
+    assert "#0D0E12" in dark
+    assert "#F8FAFC" in dark
+    assert "#F5F6FA" in light
+    assert "#FFFFFF" in light
     assert dark != light
     assert "QPushButton" in dark and "QProgressBar" in dark
 

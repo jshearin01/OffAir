@@ -16,7 +16,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "offair"
-version = "1.0.9"
+version = "2.0.0"
 description = "OffAir — local meeting recorder, transcriber and speaker learning"
 requires-python = ">=3.10"
 

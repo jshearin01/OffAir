@@ -198,6 +198,7 @@ if QT_AVAILABLE:
         QDateTime,
         QEventLoop,
         QObject,
+        QSize,
         Qt,
         QThread,
         QTimer,
@@ -1232,9 +1233,9 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         self.setMinimumSize(960, 600)
 
         central = QWidget()
-        layout = QVBoxLayout(central)
-        layout.setContentsMargins(16, 16, 16, 16)
-        layout.setSpacing(16)
+        shell_layout = QHBoxLayout(central)
+        shell_layout.setContentsMargins(0, 0, 0, 0)
+        shell_layout.setSpacing(0)
 
         self.mic_combo = QComboBox()
         self.loopback_combo = QComboBox()
@@ -1294,9 +1295,9 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
             QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
         self.status_label = QLabel("Ready. Pick an app, then Record.")
         self.status_label.setObjectName("statusPill")
-        self.status_label.setWordWrap(True)
+        self.status_label.setWordWrap(False)
         self.status_label.setSizePolicy(
-            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Minimum)
+            QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
         self.elapsed_label = QLabel("00:00")
         self.elapsed_label.setObjectName("timerLabel")
         self.session_label = QLabel("")
@@ -1939,33 +1940,8 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
             "meeting was detected. Stop ends it; auto-detect will "
             "not restart it until the meeting ends.")
 
-        # ------------------------------------------------ layout (Nov 19 2026)
-        # Header: app name, status, recording timer, Settings/Recordings.
-        header = QFrame()
-        header.setObjectName("headerBar")
-        header_layout = QHBoxLayout(header)
-        header_layout.setContentsMargins(16, 12, 16, 12)
-        header_layout.setSpacing(12)
-        title_box = QVBoxLayout()
-        title_box.setSpacing(0)
-        app_title = QLabel("OffAir")
-        app_title.setObjectName("appTitle")
-        app_subtitle = QLabel(
-            "Local meeting recorder — CPU-only, nothing leaves this machine")
-        app_subtitle.setObjectName("appSubtitle")
-        app_subtitle.setWordWrap(True)
-        title_box.addWidget(app_title)
-        title_box.addWidget(app_subtitle)
-        header_layout.addLayout(title_box)
-        header_layout.addStretch(1)
-        header_layout.addWidget(self.status_label)
-        header_layout.addWidget(self.elapsed_label)
-        header_layout.addWidget(self.browser_btn)
-        layout.addWidget(header)
-
-        # Body: left navigation + one focused view per task. The
-        # views are built by app/ui/views/ from the widgets above;
-        # this shell owns the nav, the stack and the shared state.
+        # -------------------------------------------- Modern Studio Shell ---
+        from app.ui.icons import make_icon, make_nav_icon, render_icon_pixmap
         from app.ui.views import (
             build_calendar_view,
             build_help_view,
@@ -1978,25 +1954,105 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
             build_settings_view,
         )
 
-        body = QHBoxLayout()
-        body.setSpacing(16)
+        self._nav_icon_names = {
+            "Record": "nav_record",
+            "Schedules": "nav_schedules",
+            "Library": "nav_library",
+            "Calendar": "nav_calendar",
+            "Session": "nav_session",
+            "People": "nav_people",
+            "Settings": "nav_settings",
+            "Help": "nav_help",
+            "MCP setup": "nav_mcp",
+        }
+
+        # Left full-height tonal sidebar rail
+        sidebar = QFrame()
+        sidebar.setObjectName("sidebar")
+        sidebar.setFixedWidth(216)
+        sidebar_layout = QVBoxLayout(sidebar)
+        sidebar_layout.setContentsMargins(14, 16, 14, 14)
+        sidebar_layout.setSpacing(12)
+
+        brand_row = QHBoxLayout()
+        brand_row.setContentsMargins(4, 0, 4, 4)
+        brand_row.setSpacing(10)
+        self._brand_logo_label = QLabel()
+        self._brand_logo_label.setFixedSize(30, 30)
+        self._brand_logo_label.setPixmap(
+            render_icon_pixmap("brand_logo", color="#4F46E5", size=30))
+        brand_row.addWidget(self._brand_logo_label)
+        brand_text = QVBoxLayout()
+        brand_text.setSpacing(1)
+        app_title = QLabel("OffAir")
+        app_title.setObjectName("appTitle")
+        app_subtitle = QLabel("Local · CPU-only")
+        app_subtitle.setObjectName("appSubtitle")
+        brand_text.addWidget(app_title)
+        brand_text.addWidget(app_subtitle)
+        brand_row.addLayout(brand_text, 1)
+        sidebar_layout.addLayout(brand_row)
+
         self.nav_list = QListWidget()
         self.nav_list.setObjectName("navList")
-        self.nav_list.setFixedWidth(176)
+        self.nav_list.setIconSize(QSize(18, 18))
         self.nav_list.setHorizontalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        # The nav rows are the view names, in stack order — one row
-        # per view, every row selectable (Nov 20 2026: the "More"
-        # section header is gone, so MCP setup and Help are rows
-        # like the rest). Each row's tooltip says what the view is
-        # for in plain words (Dec 2026 UX round, m6): "Session"
-        # alone does not explain itself.
         for _name in VIEW_NAMES:
             _item = QListWidgetItem(_name)
             _item.setData(Qt.ItemDataRole.UserRole, _name)
             _item.setToolTip(_NAV_TOOLTIPS.get(_name, ""))
+            _icon_key = self._nav_icon_names.get(_name, "nav_record")
+            _item.setIcon(make_nav_icon(_icon_key, theme=self.config.theme))
             self.nav_list.addItem(_item)
-        body.addWidget(self.nav_list)
+        sidebar_layout.addWidget(self.nav_list, 1)
+
+        sidebar_div = QFrame()
+        sidebar_div.setObjectName("divider")
+        sidebar_layout.addWidget(sidebar_div)
+
+        local_badge = QLabel("● 100% Local · Offline")
+        local_badge.setObjectName("localBadge")
+        local_badge.setToolTip(
+            "Audio, transcripts, and voice profiles stay on this machine.")
+        sidebar_layout.addWidget(local_badge)
+
+        self.sidebar_theme_btn = QPushButton("Dark mode")
+        self.sidebar_theme_btn.setObjectName("themeToggleBtn")
+        self.sidebar_theme_btn.setToolTip(
+            "Switch between Alabaster (light) and Obsidian (dark) themes.")
+        self.sidebar_theme_btn.clicked.connect(
+            lambda: self._on_dark_mode_toggled(self.config.theme != "dark"))
+        sidebar_layout.addWidget(self.sidebar_theme_btn)
+
+        shell_layout.addWidget(sidebar)
+
+        # Right workspace column: top utility bar + content canvas
+        workspace_col = QWidget()
+        workspace_layout = QVBoxLayout(workspace_col)
+        workspace_layout.setContentsMargins(0, 0, 0, 0)
+        workspace_layout.setSpacing(0)
+
+        header = QFrame()
+        header.setObjectName("headerBar")
+        header_layout = QHBoxLayout(header)
+        header_layout.setContentsMargins(24, 10, 24, 10)
+        header_layout.setSpacing(12)
+        self.page_title_label = QLabel("Record")
+        self.page_title_label.setObjectName("pageTitle")
+        header_layout.addWidget(self.page_title_label)
+        header_layout.addStretch(1)
+        header_layout.addWidget(self.status_label)
+        header_layout.addWidget(self.elapsed_label)
+        self.browser_btn.setObjectName("searchCommandBtn")
+        self.browser_btn.setIcon(make_icon("search", color="#64748B", size=15))
+        header_layout.addWidget(self.browser_btn)
+        workspace_layout.addWidget(header)
+
+        content_host = QWidget()
+        content_layout = QVBoxLayout(content_host)
+        content_layout.setContentsMargins(22, 16, 22, 14)
+        content_layout.setSpacing(0)
 
         self._views: dict[str, QWidget] = {}
         self._views["Record"] = build_record_view(self)
@@ -2011,22 +2067,18 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
 
         stack = _NavStack()
         stack._nav_names = VIEW_NAMES
-        # ``tabs`` stays the public name for the view container:
-        # tests and screenshots address views by name through it
-        # (``win.tabs.tabText(i)`` / ``setCurrentIndex``), as they
-        # did the old QTabWidget.
         self.tabs = stack
         for _name in VIEW_NAMES:
             stack.addWidget(self._views[_name])
-        body.addWidget(stack, 1)
-        layout.addLayout(body, 1)
+        content_layout.addWidget(stack, 1)
+        workspace_layout.addWidget(content_host, 1)
+
+        shell_layout.addWidget(workspace_col, 1)
         self.setCentralWidget(central)
 
         self.nav_list.currentRowChanged.connect(
             self._on_nav_row_changed)
         self.tabs.currentChanged.connect(self._on_view_changed)
-        # Record is the landing view: recording is the job the
-        # window opens for.
         self.nav_list.setCurrentRow(0)
         self.tabs.setCurrentIndex(0)
 
@@ -2112,6 +2164,7 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         self.mic_meter.set_theme(self.config.theme)
         self.system_meter.set_theme(self.config.theme)
         self.waveform_widget.set_theme(self.config.theme)
+        self._sync_theme_chrome(self.config.theme)
         help_tab = getattr(self, "help_tab", None)
         if help_tab is not None and callable(getattr(help_tab, "set_theme", None)):
             help_tab.set_theme(self.config.theme)
@@ -2894,6 +2947,47 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
             check.setChecked(self.config.theme == "dark")
         finally:
             check.blockSignals(False)
+
+    def _sync_theme_chrome(self, theme: str) -> None:
+        """Update icons and theme-aware studio widgets for ``theme``."""
+        from app.ui.icons import make_icon, make_nav_icon, render_icon_pixmap
+
+        is_dark = (theme == "dark")
+        logo_lbl = getattr(self, "_brand_logo_label", None)
+        if logo_lbl is not None:
+            logo_lbl.setPixmap(
+                render_icon_pixmap(
+                    "brand_logo",
+                    color="#6366F1" if is_dark else "#4F46E5",
+                    size=30,
+                ))
+        nav_icons = getattr(self, "_nav_icon_names", {})
+        if hasattr(self, "nav_list"):
+            for row in range(self.nav_list.count()):
+                item = self.nav_list.item(row)
+                if item is None:
+                    continue
+                vname = item.data(Qt.ItemDataRole.UserRole)
+                if isinstance(vname, str) and vname in nav_icons:
+                    item.setIcon(make_nav_icon(nav_icons[vname], theme=theme))
+        search_btn = getattr(self, "browser_btn", None)
+        if search_btn is not None:
+            search_btn.setIcon(
+                make_icon("search", color="#94A3B8" if is_dark else "#64748B", size=15))
+        theme_btn = getattr(self, "sidebar_theme_btn", None)
+        if theme_btn is not None:
+            if is_dark:
+                theme_btn.setText("Light mode")
+                theme_btn.setIcon(make_icon("sun", color="#FBBF24", size=16))
+            else:
+                theme_btn.setText("Dark mode")
+                theme_btn.setIcon(make_icon("moon", color="#64748B", size=16))
+        avatar = getattr(self, "person_avatar", None)
+        if avatar is not None:
+            avatar.set_theme(theme)
+        delegate = getattr(self, "_transcript_delegate", None)
+        if delegate is not None:
+            delegate.set_theme(theme)
 
     def _on_dark_mode_toggled(self, checked: bool) -> None:
         """The Settings "Dark mode" checkbox changed — apply it live.
@@ -4984,6 +5078,9 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         if not 0 <= index < len(VIEW_NAMES):
             return
         name = VIEW_NAMES[index]
+        page_title = getattr(self, "page_title_label", None)
+        if page_title is not None:
+            page_title.setText(name)
         self._refresh_header_timer()
         # When nothing is recording, the header pill is the view's
         # neutral line — stale action feedback from an earlier
@@ -5705,6 +5802,7 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         self.system_meter.set_theme(new_config.theme)
         if getattr(self, "waveform_widget", None) is not None:
             self.waveform_widget.set_theme(new_config.theme)
+        self._sync_theme_chrome(new_config.theme)
         help_tab = getattr(self, "help_tab", None)
         if help_tab is not None and callable(getattr(help_tab, "set_theme", None)):
             help_tab.set_theme(new_config.theme)
@@ -5725,10 +5823,9 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         except Exception:  # noqa: BLE001 — dropdown sync is best-effort
             pass
         self.statusBar().showMessage(
-            "Settings saved.")
-        self.status_label.setText(
             "Settings saved (Hugging Face token is never stored — "
             "only whether one is configured).")
+        self.status_label.setText("Settings saved.")
         self._refresh_known_speakers()
         self._refresh_after_output_root_change()
         self._apply_auto_detect_setting()
@@ -6239,6 +6336,9 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         stop_btn = getattr(self, "stop_playback_btn", None)
         if stop_btn is not None:
             stop_btn.setEnabled(False)
+        wf = getattr(self, "waveform_widget", None)
+        if wf is not None and hasattr(wf, "set_playback_position"):
+            wf.set_playback_position(None)
 
     def _on_copy_transcript(self) -> None:
         """Copy the currently shown transcript version to the clipboard."""
@@ -6491,6 +6591,9 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
         name = self._person_name
         if name is None:
             return
+        avatar = getattr(self, "person_avatar", None)
+        if avatar is not None:
+            avatar.set_name(name)
         try:
             # The detail query takes a SpeakerDatabase (or None
             # to skip the database lookup); the database is
@@ -7059,8 +7162,12 @@ class MainWindow(QMainWindow if QT_AVAILABLE else object):  # type: ignore[misc]
             self._follow_segment_index = None
 
     def _on_playback_position(self, position_ms: int) -> None:
-        """Highlight the segment containing the playhead (seconds)."""
-        self._highlight_playing_segment(position_ms / 1000.0)
+        """Highlight the segment and move the waveform playhead (seconds)."""
+        secs = position_ms / 1000.0
+        wf = getattr(self, "waveform_widget", None)
+        if wf is not None and hasattr(wf, "set_playback_position"):
+            wf.set_playback_position(secs)
+        self._highlight_playing_segment(secs)
 
     def _poll_follow_along(self) -> None:
         """Fallback poll for players that rarely emit positionChanged."""

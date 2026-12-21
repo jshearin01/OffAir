@@ -98,10 +98,12 @@ def create_help_tab(docs_base: Path | None = None):
     """
     from PyQt6.QtCore import Qt
     from PyQt6.QtWidgets import (
+        QFrame,
         QHBoxLayout,
         QListWidget,
         QSplitter,
         QTextBrowser,
+        QVBoxLayout,
         QWidget,
     )
 
@@ -109,30 +111,39 @@ def create_help_tab(docs_base: Path | None = None):
 
     tab = QWidget()
     layout = QHBoxLayout(tab)
-    layout.setContentsMargins(16, 16, 16, 16)
-    layout.setSpacing(12)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(14)
 
     splitter = QSplitter(Qt.Orientation.Horizontal)
     splitter.setChildrenCollapsible(False)
 
+    nav_card = QFrame()
+    nav_card.setObjectName("card")
+    nav_layout = QVBoxLayout(nav_card)
+    nav_layout.setContentsMargins(10, 10, 10, 10)
     section_list = QListWidget()
-    section_list.setObjectName("helpSectionList")
-    section_list.setMinimumWidth(180)
-    section_list.setMaximumWidth(260)
+    section_list.setObjectName("embeddedList")
+    section_list.setMinimumWidth(190)
+    section_list.setMaximumWidth(250)
     for title, filename in HELP_SECTIONS:
         section_list.addItem(title)
         section_list.item(section_list.count() - 1).setData(
             Qt.ItemDataRole.UserRole, filename)
-    splitter.addWidget(section_list)
+    nav_layout.addWidget(section_list)
+    splitter.addWidget(nav_card)
 
+    doc_card = QFrame()
+    doc_card.setObjectName("card")
+    doc_layout = QVBoxLayout(doc_card)
+    doc_layout.setContentsMargins(18, 14, 18, 14)
     doc_browser = QTextBrowser()
     doc_browser.setObjectName("helpDocBrowser")
+    doc_browser.setFrameShape(QFrame.Shape.NoFrame)
+    doc_browser.setStyleSheet("QTextBrowser#helpDocBrowser { background-color: transparent; border: none; padding: 0; }")
     doc_browser.setReadOnly(True)
-    # Links inside the docs point at other repo files (e.g.
-    # docs/MCP.md) — they are not openable from inside the app, so
-    # never hand them to a browser; a click does nothing.
     doc_browser.setOpenLinks(False)
-    splitter.addWidget(doc_browser)
+    doc_layout.addWidget(doc_browser)
+    splitter.addWidget(doc_card)
     splitter.setStretchFactor(0, 0)
     splitter.setStretchFactor(1, 1)
 

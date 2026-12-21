@@ -53,13 +53,13 @@ from app.ui.level_meter import QT_AVAILABLE
 
 if QT_AVAILABLE:
     from PyQt6.QtWidgets import (
-        QCheckBox,
         QComboBox,
         QDialog,
         QDialogButtonBox,
         QDoubleSpinBox,
         QFileDialog,
         QFormLayout,
+        QFrame,
         QGroupBox,
         QLabel,
         QLineEdit,
@@ -71,6 +71,7 @@ if QT_AVAILABLE:
         QVBoxLayout,
         QWidget,
     )
+    from app.ui.widgets import ToggleSwitch as QCheckBox
 
 
 def _field_label(text: str) -> "QLabel":
@@ -88,17 +89,12 @@ def _hint(text: str) -> "QLabel":
     return label
 
 
-def _section(title: str) -> tuple["QGroupBox", "QVBoxLayout"]:
-    """A labelled form section with uniform margins/spacing.
+def _section(title: str) -> tuple["QFrame", "QVBoxLayout"]:
+    """A modern elevated card section with uniform internal spacing."""
+    from app.ui.widgets import SectionCard
 
-    One consistent field pattern inside: label above the control,
-    a hint below only where the label does not explain itself.
-    """
-    group = QGroupBox(title)
-    layout = QVBoxLayout(group)
-    layout.setContentsMargins(12, 12, 12, 12)
-    layout.setSpacing(8)
-    return group, layout
+    card = SectionCard(title.replace("&&", "&"))
+    return card, card.body_layout
 
 
 def _retention_data(hours: float | None) -> str:
@@ -145,10 +141,8 @@ class SettingsDialog(QDialog if QT_AVAILABLE else object):  # type: ignore[misc]
         # in its own, with Save / Discard buttons instead.
         self.form = form
         layout = QVBoxLayout(form)
-        # 16 px like every other window: the old 4 px left the form
-        # hard against the scroll area's edge.
-        layout.setContentsMargins(16, 16, 16, 24)
-        layout.setSpacing(12)
+        layout.setContentsMargins(0, 0, 0, 16)
+        layout.setSpacing(14)
 
         title = QLabel("Settings")
         title.setObjectName("pageTitle")

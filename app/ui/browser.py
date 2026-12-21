@@ -204,17 +204,17 @@ if QT_AVAILABLE:
             layout.addLayout(search_row)
 
             splitter = QSplitter(Qt.Orientation.Horizontal)
-            left = QWidget()
+            from PyQt6.QtWidgets import QFrame
+            left = QFrame()
+            left.setObjectName("card")
             left_layout = QVBoxLayout(left)
-            # Breathing room around the splitter handle — the two
-            # panes used to sit hard against it.
-            left_layout.setContentsMargins(0, 0, 8, 0)
-            sessions_label = QLabel("Recordings:")
-            sessions_label.setObjectName("fieldLabel")
+            left_layout.setContentsMargins(12, 12, 12, 12)
+            left_layout.setSpacing(8)
+            sessions_label = QLabel("Recordings")
+            sessions_label.setObjectName("cardTitle")
             left_layout.addWidget(sessions_label)
             self.session_list = QListWidget()
-            # Long session lines wrap instead of clipping behind a
-            # horizontal scrollbar.
+            self.session_list.setObjectName("embeddedList")
             self.session_list.setWordWrap(True)
             self.session_list.setHorizontalScrollBarPolicy(
                 Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -225,13 +225,19 @@ if QT_AVAILABLE:
                 self._on_open_in_main_window)
             left_layout.addWidget(self.session_list)
             splitter.addWidget(left)
-            right = QWidget()
+
+            right = QFrame()
+            right.setObjectName("card")
             right_layout = QVBoxLayout(right)
-            right_layout.setContentsMargins(8, 0, 0, 0)
-            transcript_label = QLabel("Transcript:")
-            transcript_label.setObjectName("fieldLabel")
+            right_layout.setContentsMargins(16, 12, 16, 12)
+            right_layout.setSpacing(8)
+            transcript_label = QLabel("Transcript preview")
+            transcript_label.setObjectName("cardTitle")
             right_layout.addWidget(transcript_label)
             self.transcript_view = QTextEdit()
+            self.transcript_view.setFrameShape(QFrame.Shape.NoFrame)
+            self.transcript_view.setStyleSheet(
+                "QTextEdit { background-color: transparent; border: none; padding: 0; }")
             self.transcript_view.setReadOnly(True)
             self.transcript_view.setPlainText(
                 "Select a recording on the left to read what was said.")

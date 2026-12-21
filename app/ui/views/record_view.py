@@ -1,22 +1,4 @@
-"""Record view — only recording, plus the live transcript.
-
-Left: the Record card — the target-app picker, the capture-mode
-callout, live level meters, transport, and the status/session
-labels. Nothing else: microphones, system-audio devices, record
-mode, source and the output folder are settings now (Nov 20 2026
-simplification) — devices live in the Settings view's "Recording
-devices" section, mode/source/output folder in the Settings form.
-Scheduled recordings live on their own Schedules page (Dec 2026).
-The one control added since (Nov 21 2026): the Dictation toggle
-beside Record — mic-only, spoken side only — and the Bookmark
-action button in the transport row, which is an action button
-like Pause/Resume/Stop. Right: the live transcript list —
-segments land here as the 5 s poller transcribes them while
-recording — with the active-model line, and the manual near-live
-run for a recorded session underneath it, so the list and its
-button stay together. Nothing about diarization, speakers or
-settings lives here.
-"""
+"""Record view — studio capture card on the left, live transcript card on the right."""
 from __future__ import annotations
 
 from app.ui.level_meter import QT_AVAILABLE
@@ -32,31 +14,33 @@ if QT_AVAILABLE:
 
 
 def build_record_view(win) -> QWidget:
-    """Build the Record page from the window's recording widgets."""
+    """Build the modern Studio Record page from the window's recording widgets."""
     page = QWidget()
     layout = QHBoxLayout(page)
     layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(16)
 
-    # Left: the Record card — the same controls as the old layout,
-    # 6 px gaps: the card's content is tall, and at 800 px height
-    # the layout runs out of room and clips the word-wrapped status
-    # label if the gaps grow (see the old Phase 6 comments).
+    # Left: Studio Capture Card
     record_card = QFrame()
     record_card.setObjectName("card")
-    record_card.setFixedWidth(380)
+    record_card.setFixedWidth(384)
     record_layout = QVBoxLayout(record_card)
-    record_layout.setContentsMargins(16, 12, 16, 12)
-    record_layout.setSpacing(4)
-    record_title_row = QHBoxLayout()
-    record_title = QLabel("Record")
-    record_title.setObjectName("sectionTitle")
-    record_title_row.addWidget(record_title)
-    record_title_row.addStretch(1)
-    record_title_row.addWidget(win.auto_badge)
-    record_layout.addLayout(record_title_row)
+    record_layout.setContentsMargins(18, 16, 18, 16)
+    record_layout.setSpacing(8)
+
+    title_row = QHBoxLayout()
+    title_row.setSpacing(8)
+    record_title = QLabel("Capture studio")
+    record_title.setObjectName("cardTitle")
+    title_row.addWidget(record_title)
+    title_row.addStretch(1)
+    title_row.addWidget(win.auto_badge)
+    record_layout.addLayout(title_row)
+
     record_layout.addWidget(win.mode_label)
+
     app_picker_row = QHBoxLayout()
+    app_picker_row.setSpacing(8)
     app_picker_label = QLabel("App:")
     app_picker_label.setObjectName("fieldLabel")
     app_picker_label.setToolTip(
@@ -66,51 +50,57 @@ def build_record_view(win) -> QWidget:
     app_picker_row.addWidget(win.process_combo, 1)
     app_picker_row.addWidget(win.app_picker_refresh_btn)
     record_layout.addLayout(app_picker_row)
-    # Empty-picker guidance (Dec 2026 UX round, C1): shown only
-    # when no app is playing sound — see _update_app_picker_hint.
     record_layout.addWidget(win.app_picker_hint_label)
-    # Stored on the window so the Dictation toggle can hide the
-    # picker + system meter (mic-only) and show them again.
     win.app_picker_label = app_picker_label
-    mic_level_label = QLabel("Mic level:")
+
+    # Studio VU meters section
+    div1 = QFrame()
+    div1.setObjectName("divider")
+    record_layout.addWidget(div1)
+
+    mic_level_label = QLabel("Microphone input")
     mic_level_label.setObjectName("fieldLabel")
     record_layout.addWidget(mic_level_label)
     record_layout.addWidget(win.mic_meter)
-    system_level_label = QLabel("System level:")
+
+    system_level_label = QLabel("System audio")
     system_level_label.setObjectName("fieldLabel")
     record_layout.addWidget(system_level_label)
     record_layout.addWidget(win.system_meter)
     win.system_level_label = system_level_label
-    # Meter legend (Dec 2026 UX round, M7): colours mean nothing
-    # without it. Thresholds are the meter's own (green below
-    # 0.6, amber to 0.85, red above).
+
     meter_legend = QLabel(
-        "Levels — green is a good level, amber is loud, red is "
-        "too loud.")
+        "Levels — green is optimal, amber is hot, red is clipping.")
     meter_legend.setObjectName("hint")
     meter_legend.setWordWrap(True)
     record_layout.addWidget(meter_legend)
+
+    div2 = QFrame()
+    div2.setObjectName("divider")
+    record_layout.addWidget(div2)
+
+    # Transport buttons
     record_row = QHBoxLayout()
+    record_row.setSpacing(8)
     record_row.addWidget(win.record_btn, 1)
     record_row.addWidget(win.dictation_btn)
     record_layout.addLayout(record_row)
     record_layout.addWidget(win.dictation_note_label)
+
     transport_row = QHBoxLayout()
-    transport_row.addWidget(win.pause_btn)
-    transport_row.addWidget(win.resume_btn)
-    transport_row.addWidget(win.stop_btn)
+    transport_row.setSpacing(8)
+    transport_row.addWidget(win.pause_btn, 1)
+    transport_row.addWidget(win.resume_btn, 1)
+    transport_row.addWidget(win.stop_btn, 1)
     record_layout.addLayout(transport_row)
-    # Bookmark on its own row: four transport buttons do not fit
-    # the 380 px card side by side — the row compressed them below
-    # their size hints and clipped their labels ("Paus", "ookmar").
+
     bookmark_row = QHBoxLayout()
     bookmark_row.addWidget(win.bookmark_btn, 1)
     record_layout.addLayout(bookmark_row)
+
     record_layout.addWidget(win.session_label)
     record_layout.addStretch(1)
-    # Left column: just the Record card now — schedules moved to
-    # their own Schedules page (Dec 2026), so the column no
-    # longer stacks two cards.
+
     left_column = QVBoxLayout()
     left_column.setContentsMargins(0, 0, 0, 0)
     left_column.setSpacing(8)
@@ -118,29 +108,42 @@ def build_record_view(win) -> QWidget:
     left_column.addStretch(1)
     layout.addLayout(left_column)
 
-    # Right: the live transcript as it lands.
-    live_column = QVBoxLayout()
-    live_column.setSpacing(8)
+    # Right: Live Transcript Studio Card
+    live_card = QFrame()
+    live_card.setObjectName("card")
+    live_column = QVBoxLayout(live_card)
+    live_column.setContentsMargins(20, 16, 20, 16)
+    live_column.setSpacing(10)
+
+    live_header = QHBoxLayout()
     live_title = QLabel("Live transcript")
-    live_title.setObjectName("sectionTitle")
-    live_column.addWidget(live_title)
+    live_title.setObjectName("cardTitle")
+    live_header.addWidget(live_title)
+    live_header.addStretch(1)
+    live_column.addLayout(live_header)
+
     live_hint = QLabel(
-        "What is said appears here while you record — a draft, "
-        "saved as it goes, so a crash loses at most the last few "
-        "seconds. Speaker names in the draft are not final yet.")
+        "Draft speech appears here while you record and saves as you go, "
+        "so a crash loses at most a few seconds. Final speaker labels run "
+        "automatically on Stop.")
     live_hint.setObjectName("hint")
     live_hint.setWordWrap(True)
     live_column.addWidget(live_hint)
-    # Active-model line: which transcription is running — the
-    # text is plain language ("Draft transcription…"), with the
-    # model detail kept in the tooltip only.
     live_column.addWidget(win.live_model_label)
+
+    win.nearlive_list.setObjectName("embeddedList")
     live_column.addWidget(win.nearlive_list, 1)
-    # Manual near-live run for a recorded session (the old
-    # Near-live tab's button): it fills this same list, so the
-    # button lives with the list, not on the Session view.
-    live_column.addWidget(win.nearlive_btn)
+
+    div3 = QFrame()
+    div3.setObjectName("divider")
+    live_column.addWidget(div3)
+
+    live_footer = QHBoxLayout()
+    live_footer.setSpacing(10)
+    live_footer.addWidget(win.nearlive_label, 1)
+    live_footer.addWidget(win.nearlive_btn)
+    live_column.addLayout(live_footer)
     live_column.addWidget(win.nearlive_progress)
-    live_column.addWidget(win.nearlive_label)
-    layout.addLayout(live_column, 1)
+
+    layout.addWidget(live_card, 1)
     return page
